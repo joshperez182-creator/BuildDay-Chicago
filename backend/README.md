@@ -30,6 +30,7 @@ if (trip.ok) {
 | `route(from, to, 'drive' or 'walk')` | One route with turn-by-turn steps, or `null` |
 | `geocode(address)` | `{ lat, lng, street, number }`, or `null` |
 | `findPermit(address)` | The permit zone record for an address, or `null` |
+| `curbsNear(where, radius?)` | Every free, metered and permit-only block side within `radius` metres, with lines to draw |
 | `preload()` | Starts the downloads early, so the first search does not wait |
 | `configure({ dataUrl })` | Tells it where the data folder is, if not next to `index.mjs` |
 
@@ -179,6 +180,7 @@ All coordinates are longitude/latitude (WGS84).
 | `street_graph.json` | Street network for routing: nodes, edges, one-way flags and address ranges |
 | `../index.mjs`, `../index.d.mts` | Single import for front ends (`planTrip` and friends), with TypeScript types |
 | `../route-planner.js` | Trip planner: geocoding, A* driving and walking routes, turn-by-turn steps |
+| `curbs/` | Every classified block side (free, metered, permit), cut into 202 small area files |
 | `parking_spots.json` | Block sides with no permit zone or meter on record, as a compact table |
 | `sweeping_schedule.json` | Street sweeping days by ward section, for use with the spots |
 | `../parking-spots.js` | Helper that decodes the spots table and finds the nearest ones |
@@ -246,6 +248,12 @@ The street centerlines as a routable graph: 35,461 nodes and 53,692 edges in 3.2
 - `shapes`: for edges that bend, the interior points between the two nodes, keyed by edge index.
 
 Driving uses classes 1, 2, 3, 4, 7 and 9 and obeys one-way flags. Walking uses classes 2, 3, 4 and 5 in either direction. Only open public streets are included.
+
+### `curbs/`
+
+The whole city's kerbs as free, metered or permit-only, split into tiles of 0.02 degrees (about 2 km) so a map can load just the area it shows. `curbs/index.json` lists the tiles; `curbs/<x>_<y>.json` holds the block sides whose midpoint falls in that tile, each with `id`, `kind`, `street`, `low`, `high`, `face` (North, South, East or West side of the street), `path` (`[lng, lat]` points) and, where relevant, `zone`, `buffer`, `winter_overnight_ban` and `snow_route`. `curbsNear()` in `index.mjs` picks and loads the right tiles.
+
+73,782 block sides are included: 59,598 free, 10,751 permit and 3,433 metered. "Free" here is the higher-confidence set only (local streets outside downtown). Unmetered main streets and downtown blocks are left out, because the data cannot tell whether parking is allowed there. A block with both a permit requirement and a meter is listed as permit.
 
 ### `parking_spots.json`
 

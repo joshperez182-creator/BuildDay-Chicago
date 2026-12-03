@@ -460,7 +460,7 @@
   function plan(g, spots, from, to, options) {
     var o = options || {};
     var finder = o.ParkingSpots || root.ParkingSpots ||
-      (typeof require === 'function' ? require('./parking-spots.js') : null);
+      (typeof module !== 'undefined' && module.require ? module.require('./parking-spots.js') : null);
     var a = typeof from === 'string' ? geocode(g, from) : from;
     var b = typeof to === 'string' ? geocode(g, to) : to;
     if (!a) return { ok: false, reason: 'from_not_found', message: 'Could not find the starting address.' };
