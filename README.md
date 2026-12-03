@@ -1,6 +1,8 @@
 # BuildDay-Chicago
 Permit parking tracker in Chicago
 
+**Try it live:** [curbside-chicago.vercel.app](https://curbside-chicago.vercel.app)
+
 ## Watch the demo
 
 [![Curbside: park close, walk the rest. Watch the 20-second demo on YouTube](docs/curbside-video.jpg)](https://youtu.be/jKSp0tAdxNU)
