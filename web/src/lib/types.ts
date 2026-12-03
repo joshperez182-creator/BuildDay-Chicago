@@ -10,11 +10,18 @@ export interface Curb {
   kind: Kind;
   street: string;
   block: number;
-  side: 'North' | 'South' | 'East' | 'West';
+  /** Ready to show: "East side", "Both sides", "Odd-numbered side". */
+  side: string;
   path: LngLat[];
   /** Straight-line metres from the destination to the nearest point on this curb. */
   dist: number;
+  /** Walking minutes from the backend, when it supplied them. */
+  walkMin?: number;
   zone?: string;
+  /** Extra fact for the list, such as how many metered spaces. */
+  note?: string;
+  /** Rules the backend attached to this block, as sentences. */
+  warnings?: string[];
 }
 
 export interface Building {
@@ -37,18 +44,21 @@ export interface Spot {
   kind: Kind;
   street: string;
   block: number;
-  side: Curb['side'];
+  side: string;
   dist: number;
   walkMin: number;
   zone?: string;
+  note?: string;
+  warnings?: string[];
   /** Point on the block face nearest the destination. */
   anchor: LngLat;
 }
 
-export interface Venue {
+export interface Place {
   name: string;
   detail?: string;
   center: LngLat;
-  /** Bundled snapshot to load instead of calling the city's API. */
-  snapshot?: string;
 }
+
+/** Where the trip is: picking a spot, driving to it, walking from it, or done. */
+export type Stage = 'choose' | 'drive' | 'walk' | 'arrived';

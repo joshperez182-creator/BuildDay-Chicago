@@ -1,15 +1,16 @@
+import { dataFile, nearestSpots, SPOT_OPTIONS, type NearbySpot } from './backend';
 import { nearestOnPath, offsetPath, pointInRing, toLocal, walkMinutes } from './geo';
-import type { Area, Building, Curb, Kind, LngLat, Spot } from './types';
+import type { Area, Building, Curb, LngLat, Spot } from './types';
 
 /**
- * Data comes from the City of Chicago's open data portal:
- *   - Street centre lines (pr57-gg9e): geometry, street class, address range per side.
- *   - Parking Permit Zones (u9xt-hiju): address ranges signed for residential permits.
- *   - Building Footprints (syp8-uezg): outlines and storey counts for the 3D view.
+ * Which blocks are free, metered or permit-only comes from the repo's backend:
+ *   - Free: its candidate spots (block sides with no permit zone or meter on record).
+ *   - Metered: its street lines built from the 2019 parking meter records.
+ *   - Permit: its permit zone lines, leaving out buffer blocks, which anyone may use.
  *
- * The city publishes no meter locations, so "metered" is an estimate: arterial and
- * collector streets, where Chicago's pay boxes are concentrated. "Free" means a local
- * street with no active permit zone on that side of the block.
+ * The backend stores each free spot as a point. To draw it as a curb, this module matches it
+ * to the city's street centre line for that block (the dataset the backend was built from)
+ * and shifts the line to the correct side. Building outlines also come from the city.
  */
 const PORTAL = 'https://data.cityofchicago.org/resource';
 
@@ -20,11 +21,9 @@ const VENUE_MIN_HEIGHT_M = 24;
 
 interface StreetRow {
   the_geom: { type: 'MultiLineString'; coordinates: LngLat[][] };
-  objectid: string;
   pre_dir?: string;
   street_nam?: string;
   street_typ?: string;
-  class?: string;
   l_f_add?: string;
   l_t_add?: string;
   r_f_add?: string;
@@ -33,111 +32,151 @@ interface StreetRow {
   r_parity?: string;
 }
 
-interface PermitRow {
-  zone: string;
-  odd_even?: string;
-  address_range_low: string;
-  address_range_high: string;
-  street_direction?: string;
-  street_name: string;
-  street_type?: string;
-  buffer?: string;
-}
-
 interface BuildingRow {
   the_geom: { type: 'MultiPolygon'; coordinates: LngLat[][][] };
   stories?: string;
 }
 
+interface Lines<P> {
+  features: { geometry: { coordinates: LngLat[][] }; properties: P }[];
+}
+
+interface MeteredProps {
+  street: string;
+  sides: string;
+  spaces?: number;
+  as_of?: string;
+}
+
+interface PermitProps {
+  row_id: string;
+  zone: string;
+  street: string;
+  address_low: number;
+  side: 'odd' | 'even';
+  kind: 'permit_required' | 'buffer';
+}
+
 async function query<T>(dataset: string, params: Record<string, string>): Promise<T[]> {
-  const url = `${PORTAL}/${dataset}.json?${new URLSearchParams(params)}`;
-  const res = await fetch(url);
+  const res = await fetch(`${PORTAL}/${dataset}.json?${new URLSearchParams(params)}`);
   if (!res.ok) throw new Error(`${dataset} responded ${res.status}`);
   return res.json();
 }
 
 const round = (p: LngLat): LngLat => [Math.round(p[0] * 1e6) / 1e6, Math.round(p[1] * 1e6) / 1e6];
 
+/** "N CLIFTON AVE" to "N Clifton Ave". */
 const titleCase = (s: string) => s.toLowerCase().replace(/\b[a-z]/g, (c) => c.toUpperCase());
 
-const streetKey = (dir = '', name = '', type = '') => `${dir}|${name}|${type}`.toUpperCase();
+const hundredBlock = (address: number) => Math.floor(address / 100) * 100;
 
-function sideOf(centre: LngLat[], shifted: LngLat[]): Curb['side'] {
+function compassSide(centre: LngLat[], shifted: LngLat[]): string {
   const mid = Math.floor(centre.length / 2);
   const [dx, dy] = toLocal(shifted[mid], centre[mid]);
-  if (Math.abs(dx) > Math.abs(dy)) return dx > 0 ? 'East' : 'West';
-  return dy > 0 ? 'North' : 'South';
+  if (Math.abs(dx) > Math.abs(dy)) return dx > 0 ? 'East side' : 'West side';
+  return dy > 0 ? 'North side' : 'South side';
+}
+
+/** Lines from a backend layer that pass within `radius` of the destination. */
+function nearby<P>(layer: Lines<P>, center: LngLat, radius: number) {
+  const reach = radius / 80_000; // generous degrees, to skip most of the city cheaply
+  const out: { path: LngLat[]; dist: number; props: P; index: number }[] = [];
+  layer.features.forEach((feature, index) => {
+    for (const part of feature.geometry.coordinates) {
+      if (part.length < 2) continue;
+      const [lng, lat] = part[0];
+      if (Math.abs(lng - center[0]) > reach * 2 || Math.abs(lat - center[1]) > reach * 2) continue;
+      const dist = nearestOnPath(part, center).dist;
+      if (dist <= radius) out.push({ path: part.map(round), dist: Math.round(dist), props: feature.properties, index });
+    }
+  });
+  return out;
 }
 
 export async function loadArea(name: string, center: LngLat, radius = 800): Promise<Area> {
-  const within = `within_circle(the_geom,${center[1]},${center[0]},${radius})`;
+  const within = `within_circle(the_geom,${center[1]},${center[0]},${radius + 150})`;
 
-  const [streets, buildingRows] = await Promise.all([
+  const [free, metered, permits, streets, buildingRows] = await Promise.all([
+    nearestSpots({ lat: center[1], lng: center[0] }, { ...SPOT_OPTIONS, limit: 2000, maxMeters: radius }),
+    dataFile<Lines<MeteredProps>>('metered_streets.geojson'),
+    dataFile<Lines<PermitProps>>('permit_zones.geojson'),
     query<StreetRow>('pr57-gg9e', {
-      $where: `${within} AND class in ('2','3','4')`,
-      $select:
-        'the_geom,objectid,pre_dir,street_nam,street_typ,class,l_f_add,l_t_add,r_f_add,r_t_add,l_parity,r_parity',
+      $where: within,
+      $select: 'the_geom,pre_dir,street_nam,street_typ,l_f_add,l_t_add,r_f_add,r_t_add,l_parity,r_parity',
       $limit: '5000',
     }),
     query<BuildingRow>('syp8-uezg', { $where: within, $select: 'the_geom,stories', $limit: '8000' }),
   ]);
 
-  const names = [...new Set(streets.map((s) => s.street_nam).filter(Boolean))] as string[];
-  const permits = names.length
-    ? await query<PermitRow>('u9xt-hiju', {
-        $where: `status='ACTIVE' AND street_name in (${names.map((n) => `'${n.replace(/'/g, "''")}'`).join(',')})`,
-        $limit: '20000',
-      })
-    : [];
-
-  // A buffer row lets residents buy the neighbouring zone's permit; the block itself is not signed.
-  const permitsByStreet = new Map<string, PermitRow[]>();
-  for (const p of permits) {
-    if (p.buffer === 'Y') continue;
-    const key = streetKey(p.street_direction, p.street_name, p.street_type);
-    permitsByStreet.set(key, [...(permitsByStreet.get(key) ?? []), p]);
-  }
-
-  const curbs: Curb[] = [];
+  // Index every side of every block by the same key the backend's spots carry.
+  const blockSides = new Map<string, { line: LngLat[]; shift: number }>();
   for (const s of streets) {
     const line = s.the_geom?.coordinates?.[0];
     if (!line || line.length < 2 || !s.street_nam) continue;
-    const street = [s.pre_dir, titleCase(s.street_nam), titleCase(s.street_typ ?? '')].filter(Boolean).join(' ');
-    const rows = permitsByStreet.get(streetKey(s.pre_dir, s.street_nam, s.street_typ)) ?? [];
-
+    const street = [s.pre_dir, s.street_nam, s.street_typ].filter(Boolean).join(' ').toUpperCase();
     const sides = [
-      { tag: 'L', from: Number(s.l_f_add), to: Number(s.l_t_add), parity: s.l_parity, shift: CURB_OFFSET_M },
-      { tag: 'R', from: Number(s.r_f_add), to: Number(s.r_t_add), parity: s.r_parity, shift: -CURB_OFFSET_M },
+      { from: Number(s.l_f_add), to: Number(s.l_t_add), parity: s.l_parity, shift: CURB_OFFSET_M },
+      { from: Number(s.r_f_add), to: Number(s.r_t_add), parity: s.r_parity, shift: -CURB_OFFSET_M },
     ];
     for (const side of sides) {
       const low = Math.min(side.from, side.to);
-      const high = Math.max(side.from, side.to);
-      // No addresses on this side means nothing to match a permit against, so leave it unclassified.
-      if (!high) continue;
-
-      const permit = rows.find(
-        (p) =>
-          (!p.odd_even || !side.parity || p.odd_even === side.parity) &&
-          Number(p.address_range_low) <= high &&
-          Number(p.address_range_high) >= low,
-      );
-      const kind: Kind = permit ? 'permit' : s.class === '4' ? 'free' : 'metered';
-
-      const path = offsetPath(line, side.shift).map(round);
-      const face = sideOf(line, path);
-      const block = Math.floor(low / 100) * 100;
-      curbs.push({
-        id: `${s.objectid}${side.tag}`,
-        group: `${street}|${block}|${face}|${kind}`,
-        kind,
-        street,
-        block,
-        side: face,
-        path,
-        dist: Math.round(nearestOnPath(path, center).dist),
-        zone: permit?.zone,
-      });
+      if (!low) continue;
+      blockSides.set(`${street}|${low}|${side.parity === 'E' ? 'even' : 'odd'}`, { line, shift: side.shift });
     }
+  }
+
+  const curbs: Curb[] = [];
+  let unmatched = 0;
+  for (const spot of free as NearbySpot[]) {
+    const match = blockSides.get(`${spot.street}|${spot.low}|${spot.side}`);
+    if (!match) {
+      unmatched++;
+      continue;
+    }
+    const path = offsetPath(match.line, match.shift).map(round);
+    curbs.push({
+      id: spot.id,
+      group: spot.id,
+      kind: 'free',
+      street: titleCase(spot.street),
+      block: hundredBlock(spot.low),
+      side: compassSide(match.line, path),
+      path,
+      dist: spot.meters,
+      walkMin: spot.walkMinutes,
+      warnings: spot.warnings,
+    });
+  }
+  if (unmatched) console.warn(`${unmatched} backend spots had no matching street line and are not drawn`);
+
+  for (const m of nearby(metered, center, radius)) {
+    const year = m.props.as_of?.slice(0, 4);
+    curbs.push({
+      id: `metered-${m.index}-${curbs.length}`,
+      group: `metered-${m.index}`,
+      kind: 'metered',
+      street: titleCase(m.props.street),
+      block: 0,
+      side: m.props.sides === 'both' ? 'Both sides' : `${titleCase(m.props.sides)} side`,
+      path: m.path,
+      dist: m.dist,
+      note: m.props.spaces ? `About ${m.props.spaces} spaces${year ? ` (${year})` : ''}` : undefined,
+    });
+  }
+
+  for (const p of nearby(permits, center, radius)) {
+    if (p.props.kind !== 'permit_required') continue;
+    curbs.push({
+      id: `permit-${p.props.row_id}-${curbs.length}`,
+      group: `permit-${p.props.row_id}`,
+      kind: 'permit',
+      street: titleCase(p.props.street),
+      block: hundredBlock(p.props.address_low),
+      side: `${titleCase(p.props.side)}-numbered side`,
+      path: p.path,
+      dist: p.dist,
+      zone: p.props.zone,
+    });
   }
 
   const buildings: Building[] = [];
@@ -161,7 +200,7 @@ export async function loadArea(name: string, center: LngLat, radius = 800): Prom
   return { name, center, radius, curbs, buildings };
 }
 
-/** Collapse curb segments into block faces, nearest first. */
+/** Collapse curb segments into the rows the list shows, nearest first. */
 export function toSpots(area: Area): Spot[] {
   const byGroup = new Map<string, Spot>();
   for (const c of area.curbs) {
@@ -174,8 +213,10 @@ export function toSpots(area: Area): Spot[] {
       block: c.block,
       side: c.side,
       dist: c.dist,
-      walkMin: walkMinutes(c.dist),
+      walkMin: c.walkMin ?? walkMinutes(c.dist),
       zone: c.zone,
+      note: c.note,
+      warnings: c.warnings,
       anchor: nearestOnPath(c.path, area.center).point,
     });
   }

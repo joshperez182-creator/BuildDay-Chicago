@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { LngLatBounds, Map as MapLibreMap, Marker, setWorkerUrl } from 'maplibre-gl';
 // MapLibre 6 finds its worker next to its own file, which a bundler moves. Hand it the bundled URL.
 import workerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?worker&url';
@@ -8,31 +8,43 @@ import { PathStyleExtension } from '@deck.gl/extensions';
 import { circle, metresForWalk } from './lib/geo';
 import { badgeIcon, badgeOpacity, badgeSize, toBadges, type Badge } from './lib/badges';
 import { mapStyle } from './lib/mapStyle';
+import { carLayers, metresPerPixel, toTrack, walkerLayers } from './lib/mover';
+import type { Route } from './lib/route';
 import { KINDS, kindStyle, palette } from './lib/theme';
-import type { Area, Building, Curb, Kind, LngLat, Spot } from './lib/types';
+import type { Area, Building, Curb, Kind, LngLat, Place, Spot, Stage } from './lib/types';
 import { KIND_LABEL } from './lib/copy';
-import { IconMinus, IconPlus, IconTarget } from './icons';
+import { IconMinus, IconPause, IconPlay, IconPlus, IconTarget } from './icons';
 
 interface Props {
   area: Area | null;
   hidden: Set<Kind>;
-  /** The block face the list is pointing at; drawn brighter with an arc to the door. */
+  /** The chosen block face; drawn brighter, and the only curb left once the trip starts. */
   focus: Spot | null;
-  onSelect: (group: string) => void;
+  stage: Stage;
+  origin: Place | null;
+  route: Route | null;
+  /** Absent once the trip is under way, when curbs are no longer choices. */
+  onSelect?: (group: string) => void;
 }
 
 setWorkerUrl(workerUrl);
 
+const CHICAGO = { center: [-87.66, 41.9] as LngLat, zoom: 11.2, pitch: 0, bearing: 0 };
 const VIEW = { zoom: 15.6, pitch: 56, bearing: -18 };
 const dash = new PathStyleExtension({ dash: true });
 
 const reducedMotion = () => window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+const ms = (duration: number) => (reducedMotion() ? 0 : duration);
 
-/** Keep the destination clear of the panel, which covers the left edge or the bottom half. */
-function viewPadding() {
-  return window.matchMedia('(min-width: 760px)').matches
-    ? { left: 440, top: 0, right: 0, bottom: 0 }
-    : { left: 0, top: 0, right: 0, bottom: Math.round(window.innerHeight * 0.5) };
+/** Keep the subject clear of the panel, which covers the left edge or the bottom half. */
+function viewPadding(margin = 0) {
+  const wide = window.matchMedia('(min-width: 760px)').matches;
+  return {
+    left: (wide ? 440 : 0) + margin,
+    top: margin,
+    right: margin,
+    bottom: (wide ? 0 : Math.round(window.innerHeight * 0.5)) + margin,
+  };
 }
 
 function pill(className: string) {
@@ -41,23 +53,23 @@ function pill(className: string) {
   return el;
 }
 
-export function MapView({ area, hidden, focus, onSelect }: Props) {
+export function MapView({ area, hidden, focus, stage, origin, route, onSelect }: Props) {
   const container = useRef<HTMLDivElement>(null);
   const map = useRef<MapLibreMap | null>(null);
   const overlay = useRef<MapboxOverlay | null>(null);
-  const venueMarker = useRef<Marker | null>(null);
-  const focusMarker = useRef<Marker | null>(null);
+  const markers = useRef<{ destination: Marker; focus: Marker; origin: Marker } | null>(null);
   const onSelectRef = useRef(onSelect);
   onSelectRef.current = onSelect;
+
+  const underway = stage !== 'choose';
 
   useEffect(() => {
     const m = new MapLibreMap({
       container: container.current!,
       style: mapStyle,
-      center: [-87.658, 41.9694],
-      ...VIEW,
+      ...CHICAGO,
       maxPitch: 70,
-      minZoom: 12,
+      minZoom: 9,
       // Credits live in the panel footer instead of a badge on the map.
       attributionControl: false,
     });
@@ -69,7 +81,7 @@ export function MapView({ area, hidden, focus, onSelect }: Props) {
         if (!curb?.kind) return null;
         return {
           className: 'map-tip',
-          html: `<strong>${curb.block} ${curb.street}</strong><span>${KIND_LABEL[curb.kind]} · ${curb.side} side</span>`,
+          html: `<strong>${curb.block ? `${curb.block} ` : ''}${curb.street}</strong><span>${KIND_LABEL[curb.kind]} · ${curb.side}</span>`,
           // deck.gl ships dark inline defaults; clear them so .map-tip in styles.css applies.
           style: { background: '', color: '', padding: '', fontSize: '' },
         };
@@ -78,47 +90,69 @@ export function MapView({ area, hidden, focus, onSelect }: Props) {
     m.addControl(deck);
     map.current = m;
     overlay.current = deck;
-    venueMarker.current = new Marker({ element: pill('map-pin map-pin--venue'), anchor: 'bottom', offset: [0, -44] });
-    focusMarker.current = new Marker({ element: pill('map-pin'), anchor: 'bottom', offset: [0, -10] });
+    markers.current = {
+      destination: new Marker({ element: pill('map-pin map-pin--venue'), anchor: 'bottom', offset: [0, -44] }),
+      focus: new Marker({ element: pill('map-pin'), anchor: 'bottom', offset: [0, -14] }),
+      origin: new Marker({ element: pill('map-pin'), anchor: 'bottom', offset: [0, -8] }),
+    };
     return () => {
       m.remove();
       map.current = null;
     };
   }, []);
 
-  // Fly to a new destination.
+  // Pins: the destination, the chosen spot and, while driving, where the trip started.
   useEffect(() => {
     const m = map.current;
-    if (!m || !area) return;
-    const marker = venueMarker.current!;
-    marker.getElement().textContent = area.name;
-    marker.setLngLat(area.center).addTo(m);
-    const camera = { center: area.center, ...VIEW, padding: viewPadding() };
-    if (reducedMotion()) m.jumpTo(camera);
-    else m.flyTo({ ...camera, duration: 1600, essential: false });
-  }, [area]);
+    const pins = markers.current;
+    if (!m || !pins) return;
 
-  // Label the focused block face and bring it into view alongside the destination.
+    if (area) {
+      pins.destination.getElement().textContent = area.name;
+      pins.destination.setLngLat(area.center).addTo(m);
+    } else pins.destination.remove();
+
+    if (area && focus) {
+      pins.focus.getElement().textContent =
+        stage === 'choose' ? `${focus.walkMin} min walk` : stage === 'drive' ? 'Park here' : 'Your car';
+      pins.focus.setLngLat(focus.anchor).addTo(m);
+    } else pins.focus.remove();
+
+    if (stage === 'drive' && origin && route) {
+      pins.origin.getElement().textContent = 'Start';
+      pins.origin.setLngLat(route.path[0]).addTo(m);
+    } else pins.origin.remove();
+  }, [area, focus, stage, origin, route]);
+
+  // Camera: frame whatever the current stage is about.
   useEffect(() => {
     const m = map.current;
-    const marker = focusMarker.current;
-    if (!m || !marker) return;
-    if (!focus || !area) {
-      marker.remove();
+    if (!m) return;
+    if (!area) {
+      m.easeTo({ ...CHICAGO, padding: viewPadding(), duration: ms(900) });
       return;
     }
-    marker.getElement().textContent = `${focus.walkMin} min walk`;
-    marker.setLngLat(focus.anchor).addTo(m);
-    const bounds = new LngLatBounds(area.center, area.center).extend(focus.anchor);
-    const pad = viewPadding();
-    m.fitBounds(bounds, {
-      padding: { left: pad.left + 120, right: 120, top: 140, bottom: pad.bottom + 120 },
-      maxZoom: 16.3,
-      pitch: VIEW.pitch,
-      bearing: m.getBearing(),
-      duration: reducedMotion() ? 0 : 900,
-    });
-  }, [focus, area]);
+    const fit = (points: LngLat[], pitch: number, maxZoom: number) => {
+      const bounds = points.reduce((b, p) => b.extend(p), new LngLatBounds(points[0], points[0]));
+      // On a small screen a long route may not fit beside the panel; give up margin before giving up the fit.
+      const padding = [viewPadding(64), viewPadding(16), 16].find((pad) => m.cameraForBounds(bounds, { padding: pad }));
+      m.fitBounds(bounds, { padding: padding ?? 0, maxZoom, pitch, bearing: pitch ? VIEW.bearing : 0, duration: ms(1100) });
+    };
+
+    if (stage === 'drive' || stage === 'walk') {
+      // Wait for the route so the camera moves once, not twice.
+      if (!route) return;
+      // The drive is framed wide and shallow; the walk drops back into the 3D block.
+      if (stage === 'drive') fit(route.path, 40, 15.5);
+      else fit(route.path, VIEW.pitch, 17);
+    } else if (focus && stage === 'choose') {
+      fit([area.center, focus.anchor], VIEW.pitch, 16.3);
+    } else {
+      const camera = { center: area.center, ...VIEW, padding: viewPadding() };
+      if (reducedMotion()) m.jumpTo(camera);
+      else m.flyTo({ ...camera, duration: 1600, essential: false });
+    }
+  }, [area, focus, stage, route]);
 
   const rings = useMemo(
     () => (area ? [5, 10].map((min) => ({ min, path: circle(area.center, metresForWalk(min)) })) : []),
@@ -126,18 +160,18 @@ export function MapView({ area, hidden, focus, onSelect }: Props) {
   );
   const badges = useMemo(() => (area ? toBadges(area) : []), [area]);
 
-  useEffect(() => {
-    if (!overlay.current) return;
-    if (!area) {
-      overlay.current.setProps({ layers: [] });
-      return;
-    }
+  const baseLayers = useMemo(() => {
+    if (!area) return [];
     const focused = focus ? area.curbs.filter((c) => c.group === focus.group) : [];
+    // Once a spot is chosen and the trip starts, the other curbs are no longer options.
+    const curbsOf = (kind: Kind) => (underway ? focused : area.curbs).filter((c) => c.kind === kind);
+    const shown = (kind: Kind) => underway || !hidden.has(kind);
 
     const layers = [
       new PathLayer<{ min: number; path: LngLat[] }>({
         id: 'walk-rings',
         data: rings,
+        visible: !underway,
         getPath: (d) => d.path,
         getColor: [...palette.white, 46],
         getWidth: 1.5,
@@ -152,7 +186,7 @@ export function MapView({ area, hidden, focus, onSelect }: Props) {
         getFillColor: (d) => (d.venue ? palette.magenta : palette.building),
         material: { ambient: 0.55, diffuse: 0.6, shininess: 6 },
       }),
-      // A white underlay makes the focused block face read as selected without changing its colour.
+      // A white underlay makes the chosen block face read as selected without changing its colour.
       new PathLayer<Curb>({
         id: 'focus-halo',
         data: focused,
@@ -168,8 +202,8 @@ export function MapView({ area, hidden, focus, onSelect }: Props) {
         const style = kindStyle[kind];
         return new PathLayer<Curb>({
           id: `glow-${kind}`,
-          data: area.curbs.filter((c) => c.kind === kind),
-          visible: !hidden.has(kind),
+          data: curbsOf(kind),
+          visible: shown(kind),
           getPath: (d) => d.path,
           getColor: [...style.color, style.glow!.alpha],
           getWidth: style.glow!.width,
@@ -183,8 +217,8 @@ export function MapView({ area, hidden, focus, onSelect }: Props) {
         const style = kindStyle[kind];
         return new PathLayer<Curb>({
           id: `curbs-${kind}`,
-          data: area.curbs.filter((c) => c.kind === kind),
-          visible: !hidden.has(kind),
+          data: curbsOf(kind),
+          visible: shown(kind),
           getPath: (d) => d.path,
           getColor: [...style.color, style.alpha],
           getWidth: style.width,
@@ -192,12 +226,25 @@ export function MapView({ area, hidden, focus, onSelect }: Props) {
           widthMinPixels: 1.5,
           capRounded: !style.dash,
           jointRounded: true,
-          pickable: true,
+          pickable: !underway,
           autoHighlight: true,
           highlightColor: [...palette.white, 255],
-          onClick: ({ object }) => object && onSelectRef.current(object.group),
+          onClick: ({ object }) => object && onSelectRef.current?.(object.group),
           ...(style.dash ? { extensions: [dash], getDashArray: style.dash, dashJustified: true } : {}),
         });
+      }),
+      // The route: solid for the drive, dotted for the walk, as road maps draw them.
+      new PathLayer<Route>({
+        id: `route-${route?.mode ?? 'none'}`,
+        data: route && underway ? [route] : [],
+        getPath: (d) => d.path,
+        getColor: [...palette.white, 255],
+        getWidth: 6,
+        widthUnits: 'pixels',
+        capRounded: true,
+        jointRounded: true,
+        parameters: { depthCompare: 'always' },
+        ...(route?.mode === 'foot' ? { extensions: [dash], getDashArray: [0.1, 2.2], dashJustified: true } : {}),
       }),
       // Badges are labels, so they stay readable in front of the buildings.
       ...[...KINDS].reverse().map(
@@ -205,7 +252,7 @@ export function MapView({ area, hidden, focus, onSelect }: Props) {
           new IconLayer<Badge>({
             id: `badges-${kind}`,
             data: badges.filter((b) => b.kind === kind),
-            visible: !hidden.has(kind),
+            visible: !underway && !hidden.has(kind),
             getPosition: (d) => d.position,
             getIcon: () => badgeIcon[kind],
             getSize: badgeSize[kind],
@@ -216,7 +263,7 @@ export function MapView({ area, hidden, focus, onSelect }: Props) {
       ),
       new ArcLayer<Spot>({
         id: 'walk-arc',
-        data: focus ? [focus] : [],
+        data: focus && stage === 'choose' ? [focus] : [],
         getSourcePosition: (d) => d.anchor,
         getTargetPosition: () => area.center,
         getSourceColor: [...palette.white, 255],
@@ -225,14 +272,58 @@ export function MapView({ area, hidden, focus, onSelect }: Props) {
         getHeight: 0.45,
       }),
     ];
-    overlay.current.setProps({ layers });
-  }, [area, hidden, focus, rings, badges]);
+    return layers;
+  }, [area, hidden, focus, rings, badges, route, underway, stage]);
+
+  // The traveller: a car on the drive, a walker on the walk, looping along the route.
+  const [playing, setPlaying] = useState(true);
+  const track = useMemo(() => (route && (stage === 'drive' || stage === 'walk') ? toTrack(route.path) : null), [route, stage]);
+  const canAnimate = Boolean(track) && !reducedMotion();
+
+  useEffect(() => {
+    const deck = overlay.current;
+    const m = map.current;
+    if (!deck || !m) return;
+    if (!track || !route) {
+      deck.setProps({ layers: baseLayers });
+      return;
+    }
+    const LOOP_S = route.mode === 'car' ? 14 : 10;
+    const HOLD_S = 1.2;
+    const draw = (seconds: number) => {
+      const t = Math.min(1, (seconds % (LOOP_S + HOLD_S)) / LOOP_S);
+      const mpp = metresPerPixel(m.getZoom(), track.origin[1]);
+      const mover = route.mode === 'car' ? carLayers(track, t, mpp) : walkerLayers(track, t, mpp, seconds);
+      deck.setProps({ layers: [...baseLayers, ...mover] });
+    };
+
+    // With reduced motion, or when paused, the traveller waits at the start of the route.
+    if (!canAnimate || !playing) {
+      draw(0);
+      const redraw = () => draw(0);
+      m.on('zoom', redraw);
+      return () => void m.off('zoom', redraw);
+    }
+    let frame = 0;
+    const started = performance.now();
+    const tick = (now: number) => {
+      draw((now - started) / 1000);
+      frame = requestAnimationFrame(tick);
+    };
+    frame = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(frame);
+  }, [baseLayers, track, route, playing, canAnimate]);
 
   const recenter = () => {
-    if (!area) return;
-    map.current?.easeTo({ center: area.center, ...VIEW, padding: viewPadding(), duration: reducedMotion() ? 0 : 700 });
+    const m = map.current;
+    if (!m) return;
+    if (route && (stage === 'drive' || stage === 'walk')) {
+      const bounds = route.path.reduce((b, p) => b.extend(p), new LngLatBounds(route.path[0], route.path[0]));
+      m.fitBounds(bounds, { padding: viewPadding(96), maxZoom: 17, duration: ms(700) });
+    } else if (area) m.easeTo({ center: area.center, ...VIEW, padding: viewPadding(), duration: ms(700) });
+    else m.easeTo({ ...CHICAGO, padding: viewPadding(), duration: ms(700) });
   };
-  const zoom = (delta: number) => map.current?.easeTo({ zoom: map.current.getZoom() + delta, duration: reducedMotion() ? 0 : 250 });
+  const zoom = (delta: number) => map.current?.easeTo({ zoom: map.current.getZoom() + delta, duration: ms(250) });
 
   return (
     <section className="map" aria-label="3D map of street parking">
@@ -244,9 +335,19 @@ export function MapView({ area, hidden, focus, onSelect }: Props) {
         <button type="button" className="icon-button" aria-label="Zoom out" onClick={() => zoom(-0.75)}>
           <IconMinus />
         </button>
-        <button type="button" className="icon-button" aria-label="Center on destination" onClick={recenter}>
+        <button type="button" className="icon-button" aria-label="Recenter map" onClick={recenter}>
           <IconTarget />
         </button>
+        {canAnimate && (
+          <button
+            type="button"
+            className="icon-button"
+            aria-label={playing ? 'Pause route animation' : 'Play route animation'}
+            onClick={() => setPlaying(!playing)}
+          >
+            {playing ? <IconPause /> : <IconPlay />}
+          </button>
+        )}
       </div>
     </section>
   );

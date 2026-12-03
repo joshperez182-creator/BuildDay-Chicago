@@ -6,8 +6,7 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
-    "preview": "vite preview",
-    "snapshot": "tsx scripts/snapshot.ts"
+    "preview": "vite preview"
   },
   "dependencies": {
     "@deck.gl/core": "^9.4.2",

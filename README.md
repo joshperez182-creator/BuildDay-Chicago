@@ -9,4 +9,4 @@ Trip planning (drive to the nearest candidate spot, then walk) is one import: `i
 
 ## 3D front end (work in progress)
 
-[`web/`](web) is a MapLibre + deck.gl app that shows free, metered and permit-only street parking around a venue in 3D. See [`web/README.md`](web/README.md) to run it. It does not read `backend/data` yet; see "Next steps" there.
+[`web/`](web) is a MapLibre + deck.gl app that shows free, metered and permit-only street parking around a venue in 3D. See [`web/README.md`](web/README.md) to run it. It imports the backend (`planTrip`, `nearestSpots`, `route`) and reads `backend/data` directly.

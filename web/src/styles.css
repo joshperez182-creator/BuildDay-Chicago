@@ -151,6 +151,7 @@ button {
   inset-inline-start: var(--space-md);
   width: var(--panel-width);
   display: flex;
+  flex-direction: column;
   background: var(--color-bg-surface);
   border: 1px solid transparent;
   border-radius: var(--radius-lg);
@@ -161,6 +162,7 @@ button {
 .panel__scroll {
   flex: 1;
   min-width: 0;
+  min-height: 0;
   display: flex;
   flex-direction: column;
   gap: var(--space-lg);
@@ -191,6 +193,10 @@ button {
   line-height: 1.3;
   letter-spacing: 0.05em;
   text-transform: uppercase;
+}
+
+.title:focus {
+  outline: none;
 }
 
 .title {
@@ -236,8 +242,23 @@ button {
   color: var(--color-text-on-solid);
 }
 
+.button--secondary {
+  background: var(--color-bg-surface);
+}
+
+.button--secondary[aria-pressed='true'] {
+  background: var(--color-bg-solid);
+  color: var(--color-text-on-solid);
+}
+
+.button--start {
+  align-self: start;
+  margin-inline-start: var(--space-xs);
+}
+
 .button--quiet {
   justify-self: start;
+  align-self: start;
   margin-inline-start: var(--space-xs);
   min-height: 40px;
   padding: 8px 16px;
@@ -272,7 +293,8 @@ button {
   .button--quiet:hover,
   .chip:hover,
   .spot:hover,
-  .place:hover {
+  .field__clear:hover,
+  .suggestion:not([aria-selected='true']):hover {
     background: var(--color-border);
   }
 
@@ -281,51 +303,126 @@ button {
   }
 }
 
-/* ---------- Search ---------- */
+/* ---------- Trip fields with type-ahead ---------- */
 
-.search {
+.fields {
   display: grid;
-  gap: var(--space-xs);
+  gap: var(--space-md);
   padding-inline: var(--space-xs);
 }
 
-.search__label {
-  font-weight: 540;
-}
-
-.search__row {
-  display: flex;
-  flex-wrap: wrap;
+.field {
+  display: grid;
   gap: var(--space-xs);
 }
 
-.search__input {
-  flex: 1 1 160px;
+.field__label {
+  font-size: 0.875rem;
+  font-weight: 540;
+}
+
+.field__control {
+  position: relative;
+  display: grid;
+}
+
+.field__input {
   min-width: 0;
   min-height: 48px;
   padding: 12px 14px;
+  padding-inline-end: 48px;
   border: 1px solid var(--color-border-control);
   border-radius: var(--radius-md);
   background: var(--color-bg-surface);
   font-size: 1rem;
+  text-overflow: ellipsis;
 }
 
-.search__input::placeholder {
+.field__input::placeholder {
   color: var(--color-text);
   opacity: 0.55;
 }
 
-.search .button {
-  flex: 0 0 auto;
-  min-height: 48px;
+.field__input[aria-invalid='true'] {
+  border-width: 2px;
+}
+
+.field__clear {
+  position: absolute;
+  inset-block: 4px;
+  inset-inline-end: 4px;
+  display: grid;
+  place-items: center;
+  width: 40px;
+  border: 0;
+  border-radius: var(--radius-full);
+  background: transparent;
+  cursor: pointer;
+  transition: background-color 150ms ease-out;
+}
+
+.suggestions {
+  display: grid;
+  gap: 2px;
+  padding: var(--space-xxs);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+}
+
+.suggestions[hidden] {
+  display: none;
+}
+
+.suggestion {
+  display: flex;
+  align-items: center;
+  gap: var(--space-xs);
+  min-height: 44px;
+  padding: 6px 10px;
+  /* Concentric with the list: 8px outer radius minus 4px of padding. */
+  border-radius: 4px;
+  cursor: pointer;
+}
+
+.suggestion[aria-selected='true'] {
+  background: var(--color-bg-solid);
+  color: var(--color-text-on-solid);
+}
+
+.suggestion__text {
+  display: grid;
+  min-width: 0;
+}
+
+.suggestion__name {
+  font-weight: 480;
+}
+
+.suggestion__detail {
+  font-size: 0.875rem;
+}
+
+.field__hint,
+.field__error {
+  font-size: 0.875rem;
+  text-wrap: pretty;
+}
+
+.field__error {
+  font-weight: 540;
+}
+
+.intro {
+  display: grid;
+  gap: var(--space-md);
+  padding-inline: var(--space-xs);
+  text-wrap: pretty;
 }
 
 .chips {
   display: flex;
   flex-wrap: wrap;
   gap: var(--space-xs);
-  padding-inline: var(--space-xs);
-  margin-block-start: calc(var(--space-sm) * -1);
 }
 
 .chip {
@@ -336,45 +433,12 @@ button {
   background: var(--color-bg-subtle);
   font-size: 0.875rem;
   font-weight: 480;
-  white-space: nowrap;
   cursor: pointer;
   transition: scale 150ms ease-out, background-color 150ms ease-out;
 }
 
 .chip:active {
   scale: 0.96;
-}
-
-.chip[aria-pressed='true'] {
-  background: var(--color-bg-solid);
-  color: var(--color-text-on-solid);
-}
-
-.places {
-  display: grid;
-  gap: var(--space-xxs);
-  margin-block-start: calc(var(--space-sm) * -1);
-}
-
-.place {
-  display: grid;
-  width: 100%;
-  min-height: 48px;
-  padding: 8px 12px;
-  border: 1px solid transparent;
-  border-radius: var(--radius-md);
-  background: var(--color-bg-subtle);
-  text-align: start;
-  cursor: pointer;
-  transition: background-color 150ms ease-out;
-}
-
-.place__name {
-  font-weight: 540;
-}
-
-.place__detail {
-  font-size: 0.875rem;
 }
 
 .notice {
@@ -389,6 +453,93 @@ button {
   padding: var(--space-md);
   border-radius: var(--radius-md);
   background: var(--color-bg-subtle);
+}
+
+/* ---------- Directions ---------- */
+
+.directions {
+  display: grid;
+  gap: var(--space-md);
+}
+
+.directions__summary {
+  display: grid;
+  padding-inline: var(--space-xs);
+}
+
+.directions__time {
+  font-size: 1.625rem;
+  font-weight: 540;
+  line-height: 1.2;
+  letter-spacing: -0.01em;
+}
+
+.steps {
+  display: grid;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.step {
+  display: flex;
+  align-items: center;
+  gap: var(--space-sm);
+  min-height: 52px;
+  padding: 8px;
+  border-block-start: 1px solid var(--color-border-subtle);
+}
+
+.step__icon {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  border-radius: var(--radius-full);
+  background: var(--color-bg-subtle);
+}
+
+.step__text {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: break-word;
+}
+
+.step__distance {
+  flex: none;
+  font-size: 0.875rem;
+  white-space: nowrap;
+}
+
+/* ---------- Pinned next action ---------- */
+
+.action-bar {
+  flex: none;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-sm);
+  padding: var(--space-sm) var(--space-md);
+  padding-block-end: max(var(--space-sm), env(safe-area-inset-bottom));
+  border-block-start: 1px solid var(--color-border);
+  background: var(--color-bg-surface);
+}
+
+.action-bar__text {
+  flex: 1 1 140px;
+  min-width: 0;
+  display: grid;
+}
+
+.action-bar__summary {
+  font-weight: 540;
+  overflow-wrap: break-word;
+}
+
+.action-bar__detail {
+  font-size: 0.875rem;
 }
 
 /* ---------- Loading ---------- */
@@ -448,10 +599,6 @@ button {
 .best__detail {
   margin-block-end: var(--space-xs);
   text-wrap: pretty;
-}
-
-.best .button[aria-pressed='true'] svg {
-  rotate: 90deg;
 }
 
 /* ---------- Parking types ---------- */
@@ -620,6 +767,12 @@ button {
   font-size: 0.875rem;
 }
 
+.spot__warning {
+  font-size: 0.8125rem;
+  font-weight: 480;
+  text-wrap: pretty;
+}
+
 .spot__walk {
   flex: none;
   font-weight: 480;
@@ -722,13 +875,8 @@ button {
     font-size: 1.5rem;
   }
 
-  .chips,
-  .places {
-    margin-block-start: calc(var(--space-xs) * -1);
-  }
-
   /* Pill actions go full width on phones, per DESIGN.md. */
-  .search .button {
+  .action-bar .button {
     flex: 1 1 100%;
   }
 }

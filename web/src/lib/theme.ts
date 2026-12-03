@@ -13,6 +13,7 @@ export const palette = {
   navyRoadMajor: '#37346a',
   white: [255, 255, 255] as RGB,
   building: [52, 49, 98] as RGB,
+  lilac: [197, 176, 244] as RGB, // block-lilac
   magenta: [255, 61, 139] as RGB, // accent-magenta: used once, for the destination
 };
 
