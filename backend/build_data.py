@@ -219,48 +219,97 @@ def build_centerline_index(centerlines: list[dict]):
             f, t = to_int(seg.get(f"{side}_f_add")), to_int(seg.get(f"{side}_t_add"))
             if f is None or t is None or (f == 0 and t == 0):
                 continue
-            entry = {"from": f, "to": t, "side": side, "line": line, "id": seg.get("trans_id")}
+            entry = {"from": f, "to": t, "side": side, "line": line, "type": typ,
+                     "id": seg.get("trans_id")}
             for n in names:
                 exact[(pre, n, typ)].append(entry)
                 loose[(pre, n)].append(entry)
     return exact, loose
 
 
+# Street types that the city uses interchangeably for the same road ("LA SALLE ST" in the
+# permit table is "LA SALLE DR" in the centerlines). PL, CT, LN and TER are left out on
+# purpose: 37TH PL and 37TH ST are different, parallel streets.
+INTERCHANGEABLE_TYPES = {"", "ST", "AVE", "BLVD", "PKWY", "DR", "RD"}
+SNAP_MAX_GAP = 20  # largest hole in block numbering (in house numbers) we will bridge
+
+
+def _span(c):
+    return min(c["from"], c["to"]), max(c["from"], c["to"])
+
+
+def _is_even(c):
+    return (c["from"] if c["from"] else c["to"]) % 2 == 0
+
+
+def _draw(c, lo, hi):
+    """Geometry for the part of street side `c` between house numbers lo and hi."""
+    f, t = c["from"], c["to"]
+    s_lo, s_hi = _span(c)
+    line = c["line"]
+    if t != f and (lo > s_lo or hi < s_hi):
+        # the permit covers only part of this block: cut the line by address position
+        line = clip_line(line, (max(lo, s_lo) - f) / (t - f), (min(hi, s_hi) - f) / (t - f))
+    return offset_line(line, (1.0 if c["side"] == "l" else -1.0) * SIDE_OFFSET_M)
+
+
 def match_permit_row(row: dict, exact, loose):
-    """Find the street sides a permit row covers. Returns (parts, reason_if_none)."""
+    """Find the street sides a permit row covers.
+
+    Returns (parts, how, reason_if_none). `how` records which rule matched:
+      exact         same direction, name and type; numbered side overlaps the range
+      street_type   same road published under a different street type
+      nearest_block the range falls in a small hole in the block numbering; drawn at the
+                    near end of the closest block
+    """
     pre = (row.get("street_direction") or "").strip().upper()
     name = clean_name(row.get("street_name"))
     typ = (row.get("street_type") or "").strip().upper()
     lo, hi = to_int(row.get("address_range_low")), to_int(row.get("address_range_high"))
-    if lo is None or hi is None:
-        return [], "bad address range"
+    if lo is None or hi is None or (lo <= 0 and hi <= 0):
+        return [], None, "no usable address range in the city record"
     lo, hi = min(lo, hi), max(lo, hi)
     want_even = (row.get("odd_even") or "").strip().upper() == "E"
 
-    candidates = exact.get((pre, name, typ)) or loose.get((pre, name))
-    if not candidates:
-        return [], "street name not found"
+    same_name = loose.get((pre, name))
+    if not same_name:
+        return [], None, "street name not in the centerline data"
+    same_type = exact.get((pre, name, typ), [])
+    compatible = [c for c in same_name if c["type"] != typ
+                  and typ in INTERCHANGEABLE_TYPES and c["type"] in INTERCHANGEABLE_TYPES]
 
-    parts = []
-    for c in candidates:
-        f, t = c["from"], c["to"]
-        ref = f if f else t
-        if (ref % 2 == 0) != want_even:
+    for how, cands in (("exact", same_type), ("street_type", compatible)):
+        hits = [c for c in cands if _is_even(c) == want_even
+                and _span(c)[0] <= hi and _span(c)[1] >= lo]
+        if hits:
+            return [_draw(c, lo, hi) for c in hits], how, None
+
+    # No block is numbered for this range. If the nearest block on this side is only a
+    # few house numbers away, the range belongs to that block's unnumbered end.
+    best, best_gap = None, None
+    for c in same_type or compatible:
+        if _is_even(c) != want_even:
             continue
-        s_lo, s_hi = min(f, t), max(f, t)
-        if s_hi < lo or s_lo > hi:
-            continue
-        line = c["line"]
-        if t != f and (lo > s_lo or hi < s_hi):
-            # the permit covers only part of this block: cut the line by address position
-            a = (max(lo, s_lo) - f) / (t - f)
-            b = (min(hi, s_hi) - f) / (t - f)
-            line = clip_line(line, a, b)
-        sign = 1.0 if c["side"] == "l" else -1.0
-        parts.append(offset_line(line, sign * SIDE_OFFSET_M))
-    if not parts:
-        return [], "no street segment with that address range and side"
-    return parts, None
+        s_lo, s_hi = _span(c)
+        gap = max(s_lo - hi, lo - s_hi)
+        if best_gap is None or gap < best_gap:
+            best, best_gap = c, gap
+    if best is not None and best_gap <= SNAP_MAX_GAP:
+        s_lo, s_hi = _span(best)
+        share = min(1.0, max(0.1, (hi - lo + 2) / (s_hi - s_lo + 2)))
+        f, t = best["from"], best["to"]
+        beyond_high_end = lo > s_hi
+        at_to_end = beyond_high_end == (t >= f)
+        frac = (1.0 - share, 1.0) if at_to_end else (0.0, share)
+        line = clip_line(best["line"], *frac)
+        sign = 1.0 if best["side"] == "l" else -1.0
+        return [offset_line(line, sign * SIDE_OFFSET_M)], "nearest_block", None
+
+    if not (same_type or compatible):
+        return [], None, "only found under a different street type (e.g. PL vs ST), which is a different street"
+    if best_gap is not None and best_gap <= 100:
+        return [], None, "falls in a gap in the centerline block numbering (more than 20 house numbers wide)"
+    return [], None, "centerline data has no block near these house numbers on this street"
 
 
 def build_permit_layer(permit_rows: list[dict], centerlines: list[dict]):
@@ -279,7 +328,7 @@ def build_permit_layer(permit_rows: list[dict], centerlines: list[dict]):
         lo, hi = to_int(row.get("address_range_low")), to_int(row.get("address_range_high"))
         parity = (row.get("odd_even") or "").strip().upper()
         zone = (row.get("zone") or "").strip()
-        parts, reason = match_permit_row(row, exact, loose)
+        parts, how, reason = match_permit_row(row, exact, loose)
 
         # every active row goes in the lookup, even if it could not be drawn
         lookup[street].append([lo, hi, parity, zone, row.get("row_id")])
@@ -298,6 +347,7 @@ def build_permit_layer(permit_rows: list[dict], centerlines: list[dict]):
                 "address_low": lo,
                 "address_high": hi,
                 "side": "even" if parity == "E" else "odd",
+                "match": how,
                 "buffer": (row.get("buffer") or "").upper() == "Y",
                 "ward_low": to_int(row.get("ward_low")),
                 "ward_high": to_int(row.get("ward_high")),
@@ -384,8 +434,11 @@ def main() -> int:
     active = len(features) + len(unmatched)
     rate = len(features) / active if active else 0
     print(f"  {len(features)} of {active} active rows drawn ({rate:.1%}); {len(unmatched)} unmatched")
+    how_counts = Counter(f["properties"]["match"] for f in features)
+    for how, n in how_counts.most_common():
+        print(f"    {n:5d}  drawn by rule: {how}")
     for reason, n in Counter(u["reason"] for u in unmatched).most_common():
-        print(f"    {n:4d}  {reason}")
+        print(f"    {n:5d}  not drawn: {reason}")
 
     write_geojson(out / "permit_zones.geojson", features)
     (out / "permit_lookup.json").write_text(json.dumps(lookup, separators=(",", ":")))
@@ -419,6 +472,7 @@ def main() -> int:
             "drawn": len(features),
             "unmatched": len(unmatched),
             "match_rate": round(rate, 4),
+            "drawn_by_rule": dict(how_counts),
             "side_offset_m": SIDE_OFFSET_M,
         },
     }

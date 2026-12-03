@@ -39,6 +39,7 @@ Geometry is a `MultiLineString`. Properties:
 | `side` | `"even"` | `"even"` or `"odd"` side of the street |
 | `buffer` | `false` | The city's buffer flag. Per `chicago_permit_parking_data_guide.md`, residents of a buffer block can buy the zone permit but the block itself is not permit-restricted, so style these differently (about 1,400 rows) |
 | `ward_low`, `ward_high` | `25`, `25` | |
+| `match` | `"exact"` | How the row was placed: `exact`, `street_type` or `nearest_block` (see below). The last two are less certain |
 | `row_id` | `"15135"` | The city's record ID |
 
 Lines are shifted 6 m off the street centerline toward their side, so the even and odd sides of a block show as two separate lines.
@@ -61,12 +62,17 @@ To answer "is 1040 W Monroe St in a permit zone?": upper-case the street, find i
 
 The permit table has no coordinates, only rows like "1000–1098 W Monroe St, even side, zone 2235". The street centerline table has one line per block with the address range on each side. The script matches the two on direction, street name and type, keeps the side whose house-number parity matches, and keeps blocks whose address range overlaps. Where a permit row covers only part of a block, the line is cut in proportion to the address numbers.
 
-In the 2 December 2026 build, 9,862 of 9,947 active rows were drawn (99.1%).
+Two fallbacks recover rows the plain match misses:
+
+- **`street_type`** (29 rows): the same road is published under a different type in the two tables, for example "N LA SALLE ST" in the permit table and "LA SALLE DR" in the centerlines. Only ST, AVE, BLVD, PKWY, DR and RD are treated as interchangeable. PL, CT, LN and TER are not, because 37TH PL and 37TH ST are different, parallel streets.
+- **`nearest_block`** (22 rows): the permit range falls in a small hole in the block numbering (20 house numbers or fewer), for example a block recorded as 6701–6765 and a permit for 6767–6799. The row is drawn at the near end of the closest block.
+
+In the 2 December 2026 build, 9,911 of 9,947 active rows were drawn (99.6%): 9,860 exact, 29 by street type and 22 by nearest block.
 
 ## Known limits
 
 - **No enforcement hours.** The city's data does not say when a zone is enforced; that is only on the signs.
-- **85 rows are not drawn.** Almost all have an address range that no centerline block covers. They are listed in `unmatched_permit_rows.csv`.
+- **36 rows are not drawn**, listed with reasons in `unmatched_permit_rows.csv`. For 19 the centerline data has no block near those house numbers on that street; 10 fall in a numbering gap too wide to bridge safely; 6 have an address range of 0–0 in the city record; 1 street name ("OLD HARLEM") is not in the centerline data. Drawing these needs a second geometry source or a manual fix.
 - **Positions within a block are estimates.** Cutting a block by address number assumes houses are evenly spaced.
 - **Divided roads can be over-drawn.** Where several carriageways share a name (Lake Shore Drive is the main case), a permit row is drawn on each of them.
 - **Street geometry dates from 2016.** Streets added or renamed since then will not match.

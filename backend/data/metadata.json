@@ -1,5 +1,5 @@
 {
-  "generated_at": "2026-12-03T01:09:47+00:00",
+  "generated_at": "2026-12-03T01:21:15+00:00",
   "source": "https://data.cityofchicago.org",
   "datasets": {
     "permit_zones": {
@@ -28,7 +28,7 @@
     }
   },
   "feature_counts": {
-    "permit_zones": 9862,
+    "permit_zones": 9911,
     "winter_overnight": 20,
     "snow_routes": 144,
     "street_sweeping": 838,
@@ -36,9 +36,14 @@
   },
   "permit_join": {
     "active_rows": 9947,
-    "drawn": 9862,
-    "unmatched": 85,
-    "match_rate": 0.9915,
+    "drawn": 9911,
+    "unmatched": 36,
+    "match_rate": 0.9964,
+    "drawn_by_rule": {
+      "exact": 9860,
+      "street_type": 29,
+      "nearest_block": 22
+    },
     "side_offset_m": 6.0
   }
 }
