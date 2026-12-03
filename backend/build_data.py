@@ -799,6 +799,93 @@ def build_street_lines(sides, kept, metered, downtown):
 
 
 # --------------------------------------------------------------------------
+# Street graph for routing (driving and walking)
+# --------------------------------------------------------------------------
+
+# Centerline classes kept in the graph. Meanings are read off the data (street names per
+# class); the city publishes no key. 1 expressways, 2 arterials, 3 collectors, 4 local
+# streets, 5 named alleys and courts, 7 lower-level streets (Lower Wacker), 9 ramps.
+GRAPH_CLASSES = {"1", "2", "3", "4", "5", "7", "9"}
+# dir_travel: F = one-way in the drawn direction, T = one-way against it, B = two-way.
+ONEWAY_CODES = {"B": 0, "F": 1, "T": 2}
+
+
+def simplify_line(line: list[list[float]], tolerance_m: float = 2.0) -> list[list[float]]:
+    """Drop vertices that sit within `tolerance_m` of the simplified line (Douglas-Peucker)."""
+    if len(line) <= 2:
+        return line
+    keep = [False] * len(line)
+    keep[0] = keep[-1] = True
+    stack = [(0, len(line) - 1)]
+    while stack:
+        a, b = stack.pop()
+        worst, worst_d = None, tolerance_m
+        for i in range(a + 1, b):
+            d = _point_segment_m(line[i], line[a], line[b])
+            if d > worst_d:
+                worst, worst_d = i, d
+        if worst is not None:
+            keep[worst] = True
+            stack += [(a, worst), (worst, b)]
+    return [pt for pt, k in zip(line, keep) if k]
+
+
+def build_graph(centerlines: list[dict]) -> dict:
+    """Compact routable graph: nodes, edges with length/class/one-way/address ranges."""
+    node_index: dict[str, int] = {}
+    nodes: list[float] = []
+    streets: dict[str, int] = {}
+    edges: list[int] = []
+    shapes: dict[str, list[float]] = {}
+
+    def node(node_id: str, pt) -> int:
+        if node_id not in node_index:
+            node_index[node_id] = len(node_index)
+            nodes.extend((round(pt[1], 5), round(pt[0], 5)))
+        return node_index[node_id]
+
+    count = 0
+    for seg in centerlines:
+        cls = (seg.get("class") or "").strip()
+        lines = as_lines(seg.get("the_geom"))
+        if (cls not in GRAPH_CLASSES or (seg.get("status") or "").strip().upper() != "N"
+                or not lines or not seg.get("fnode_id") or not seg.get("tnode_id")):
+            continue
+        line = lines[0]
+        meters = line_length_m(line)
+        if meters <= 0:
+            continue
+        pre = (seg.get("pre_dir") or "").strip().upper()
+        suf = (seg.get("suf_dir") or "").strip().upper()
+        typ = (seg.get("street_typ") or "").strip().upper()
+        name = " ".join(x for x in (pre, clean_name(seg.get("street_nam")), SUFFIX_WORDS.get(suf, ""), typ) if x)
+        a, b = node(seg["fnode_id"], line[0]), node(seg["tnode_id"], line[-1])
+        edges.extend((
+            a, b, int(round(meters)), int(cls),
+            ONEWAY_CODES.get((seg.get("dir_travel") or "B").strip().upper(), 0),
+            streets.setdefault(name, len(streets)),
+            to_int(seg.get("l_f_add")) or 0, to_int(seg.get("l_t_add")) or 0,
+            to_int(seg.get("r_f_add")) or 0, to_int(seg.get("r_t_add")) or 0,
+        ))
+        inner = simplify_line(line)[1:-1]
+        if inner:
+            shapes[str(count)] = [v for pt in inner for v in (round(pt[1], 5), round(pt[0], 5))]
+        count += 1
+    return {
+        "about": "Chicago street network for routing, built from the city's street centerlines.",
+        "nodes": nodes,  # lat, lng pairs
+        "edge_fields": ["from", "to", "meters", "class", "oneway", "street",
+                        "left_from", "left_to", "right_from", "right_to"],
+        "oneway_values": {"0": "two-way", "1": "from -> to only", "2": "to -> from only"},
+        "class_values": {"1": "expressway", "2": "arterial", "3": "collector", "4": "local",
+                         "5": "alley", "7": "lower level", "9": "ramp"},
+        "edges": edges,    # flat, len(edge_fields) numbers per edge
+        "shapes": shapes,  # edge index -> interior lat, lng pairs, for edges that bend
+        "streets": list(streets),
+    }
+
+
+# --------------------------------------------------------------------------
 # Main
 # --------------------------------------------------------------------------
 
@@ -821,8 +908,8 @@ def main() -> int:
     print("Downloading street centerlines (largest download, about a minute)...")
     centerlines = fetch_all(
         DATASETS["centerlines"],
-        select="trans_id,pre_dir,street_nam,street_typ,suf_dir,l_f_add,l_t_add,r_f_add,r_t_add,"
-               "class,status,tiered,the_geom",
+        select="trans_id,fnode_id,tnode_id,pre_dir,street_nam,street_typ,suf_dir,"
+               "l_f_add,l_t_add,r_f_add,r_t_add,class,status,tiered,dir_travel,the_geom",
         cache=cache,
     )
     print(f"  {len(centerlines)} segments")
@@ -894,6 +981,12 @@ def main() -> int:
     for why, n in skipped.most_common():
         print(f"    {n:6d}  left out: {why}")
     print(f"  meters placed: {meter_match}")
+
+    graph = build_graph(centerlines)
+    (out / "street_graph.json").write_text(json.dumps(graph, separators=(",", ":")))
+    counts["graph_edges"] = len(graph["edges"]) // len(graph["edge_fields"])
+    counts["graph_nodes"] = len(graph["nodes"]) // 2
+    print(f"Street graph: {counts['graph_nodes']} nodes, {counts['graph_edges']} edges")
 
     metadata = {
         "generated_at": dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds"),

@@ -89,6 +89,30 @@ Main streets and downtown are off by default because unmetered kerb space there 
 
 A spot is a candidate, not a guarantee: one point per block side, with no knowledge of signs, hydrants, driveways or whether a space is actually empty.
 
+**Plan a trip: drive, park, walk.** `route-planner.js` (adds `window.RoutePlanner`) takes a start and a destination, picks the candidate spot with the shortest walk to the destination, and returns driving directions to the spot and walking directions from it. It runs in the browser on `data/street_graph.json`; no routing or geocoding service is called.
+
+```js
+const graph = RoutePlanner.load(await fetch('backend/data/street_graph.json').then(r => r.json()));
+const spots = ParkingSpots.decode(await fetch('backend/data/parking_spots.json').then(r => r.json()));
+
+const trip = RoutePlanner.plan(graph, spots, '233 S Wacker Dr', '1060 W Addison St');
+if (trip.ok) {
+  trip.spot;    // the chosen block side, same shape as ParkingSpots.nearest results
+  trip.drive;   // { meters, minutes, distance: '7.0 mi', coords: [[lat, lng], ...], steps: [{ text, meters, lat, lng }] }
+  trip.walk;    // same shape, from the spot to the destination
+  trip.alternatives; // other nearby spots with their walking distance
+} else {
+  trip.reason;  // 'from_not_found' | 'to_not_found' | 'no_spot' | 'no_route'
+  trip.message; // sentence to show the user
+}
+```
+
+`from` and `to` can be Chicago street addresses or `{ lat, lng }` points. The fifth argument takes every `ParkingSpots.nearest` option (date, `mainStreets`, `downtown`, `sweeping` and so on) plus `candidates`, the number of nearby spots compared by real walking distance (default 8). `coords` are `[lat, lng]`, ready for `L.polyline`; MapLibre and deck.gl want `[lng, lat]`, so swap them there.
+
+The pieces are also usable alone: `RoutePlanner.geocode(graph, address)`, `RoutePlanner.route(graph, from, to, 'drive' | 'walk')` and `RoutePlanner.snap(graph, point, mode)`.
+
+What it does and does not know: routes follow the city's street network and one-way directions, searched with A*. Drive times assume free-flowing traffic at a fixed speed per street class. There are no turn restrictions, closures or live traffic, addresses are located to within their block, and the route ends at the block, not on a particular side of it.
+
 **Limits to design around.** The data has no enforcement hours, and a `null` lookup means "no residential permit zone", not "legal to park": meters, loading zones and other restrictions are not covered. See [Known limits](#known-limits).
 
 ## Run it
@@ -116,6 +140,8 @@ All coordinates are longitude/latitude (WGS84).
 | `wards.geojson` | Ward boundaries (2023 onward) |
 | `free_streets.geojson` | Streets with free candidate parking, as lines |
 | `metered_streets.geojson` | Metered streets, as lines (June 2019 meter data) |
+| `street_graph.json` | Street network for routing: nodes, edges, one-way flags and address ranges |
+| `../route-planner.js` | Trip planner: geocoding, A* driving and walking routes, turn-by-turn steps |
 | `parking_spots.json` | Block sides with no permit zone or meter on record, as a compact table |
 | `sweeping_schedule.json` | Street sweeping days by ward section, for use with the spots |
 | `../parking-spots.js` | Helper that decodes the spots table and finds the nearest ones |
@@ -172,6 +198,18 @@ Free street properties: `kind` (`"free"`), `street`, `sides`, `street_class` (`"
 
 Metered street properties: `kind` (`"metered"` or `"loading_zone"`), `street`, `sides`, `street_class`, `downtown`, `block_sides`, `spaces`, `as_of` and `label`. A metered line means at least one pay box sits on that block side; the meters may cover only part of the block, which is common on side streets next to a commercial corridor. A block side can be both metered and in a permit zone.
 
+### `street_graph.json`
+
+The street centerlines as a routable graph: 35,461 nodes and 53,692 edges in 3.2 MB. `RoutePlanner.load()` reads it; the raw layout is:
+
+- `nodes`: flat list of `lat, lng` pairs; a node's index is its position divided by 2.
+- `edges`: flat list, 10 numbers per edge in the order given by `edge_fields`: `from` and `to` node indexes, `meters`, `class`, `oneway`, `street` (index into `streets`), then the address range on the left and right sides.
+- `oneway`: 0 two-way, 1 travel from → to only, 2 travel to → from only.
+- `class`: 1 expressway, 2 arterial, 3 collector, 4 local, 5 alley, 7 lower level, 9 ramp.
+- `shapes`: for edges that bend, the interior points between the two nodes, keyed by edge index.
+
+Driving uses classes 1, 2, 3, 4, 7 and 9 and obeys one-way flags. Walking uses classes 2, 3, 4 and 5 in either direction. Only open public streets are included.
+
 ### `parking_spots.json`
 
 A compact table rather than GeoJSON, to keep 81,916 rows at 3.7 MB. `ParkingSpots.decode()` turns it into objects; the raw layout is:
@@ -209,6 +247,7 @@ In the 2 December 2026 build, 9,911 of 9,947 active rows were drawn (99.6%): 9,8
 - **Winter ban and snow route data were last updated by the city in December 2021.**
 - **Street sweeping is seasonal.** The city publishes a new dataset each spring; update the `sweeping_zones` ID in `build_data.py` when it does.
 - **Parking spots are candidates.** They exclude permit zones and 2019 meters only. A block that is entirely signed no-parking still appears, and the 34 permit-required rows that could not be placed are not excluded.
+- **Routes are estimates.** The planner has no traffic, turn restrictions or closures, and its street network dates from 2016.
 - **Meters are a 2019 third-party snapshot** with no rates or hours; see `meters.geojson` above.
 - **Not covered:** most loading zones, disabled-permit spaces, rush-hour tow zones, hydrants and no-parking signs. No open city data was found for these.
 

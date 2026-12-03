@@ -1,5 +1,5 @@
 {
-  "generated_at": "2026-12-03T01:46:41+00:00",
+  "generated_at": "2026-12-03T02:07:41+00:00",
   "source": "https://data.cityofchicago.org",
   "datasets": {
     "permit_zones": {
@@ -40,7 +40,9 @@
     "meters": 4638,
     "free_streets": 3751,
     "metered_streets": 896,
-    "parking_spots": 81916
+    "parking_spots": 81916,
+    "graph_edges": 53692,
+    "graph_nodes": 35461
   },
   "meters": {
     "source": "https://github.com/stevevance/Chicago-Parking-Meters",
