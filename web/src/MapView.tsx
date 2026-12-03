@@ -6,7 +6,7 @@ import { MapboxOverlay } from '@deck.gl/mapbox';
 import { ArcLayer, IconLayer, PathLayer, PolygonLayer } from '@deck.gl/layers';
 import { PathStyleExtension } from '@deck.gl/extensions';
 import { circle, metresForWalk } from './lib/geo';
-import { badgeIcon, badgeSize, toBadges, type Badge } from './lib/badges';
+import { badgeIcon, badgeOpacity, badgeSize, toBadges, type Badge } from './lib/badges';
 import { mapStyle } from './lib/mapStyle';
 import { KINDS, kindStyle, palette } from './lib/theme';
 import type { Area, Building, Curb, Kind, LngLat, Spot } from './lib/types';
@@ -163,6 +163,21 @@ export function MapView({ area, hidden, focus, onSelect }: Props) {
         capRounded: true,
         jointRounded: true,
       }),
+      // A soft glow under free parking only: the one thing on the map that lights up.
+      ...KINDS.filter((kind) => kindStyle[kind].glow).map((kind) => {
+        const style = kindStyle[kind];
+        return new PathLayer<Curb>({
+          id: `glow-${kind}`,
+          data: area.curbs.filter((c) => c.kind === kind),
+          visible: !hidden.has(kind),
+          getPath: (d) => d.path,
+          getColor: [...style.color, style.glow!.alpha],
+          getWidth: style.glow!.width,
+          widthUnits: 'pixels',
+          capRounded: true,
+          jointRounded: true,
+        });
+      }),
       // Drawn least-wanted first so free parking always sits on top.
       ...[...KINDS].reverse().map((kind) => {
         const style = kindStyle[kind];
@@ -194,6 +209,7 @@ export function MapView({ area, hidden, focus, onSelect }: Props) {
             getPosition: (d) => d.position,
             getIcon: () => badgeIcon[kind],
             getSize: badgeSize[kind],
+            opacity: badgeOpacity[kind],
             sizeUnits: 'pixels',
             parameters: { depthCompare: 'always' },
           }),

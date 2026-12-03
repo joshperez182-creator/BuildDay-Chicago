@@ -19,8 +19,16 @@ export const palette = {
 /** Ordered by how much the driver wants each one: the hierarchy the map draws. */
 export const KINDS: Kind[] = ['free', 'metered', 'permit'];
 
-export const kindStyle: Record<Kind, { color: RGB; width: number; alpha: number; dash?: [number, number] }> = {
-  free: { color: [220, 238, 177], width: 9, alpha: 255 }, // block-lime
-  metered: { color: [197, 176, 244], width: 5, alpha: 235 }, // block-lilac
-  permit: { color: [243, 201, 182], width: 2.5, alpha: 150, dash: [3, 3] }, // block-coral
+/**
+ * Three steps of emphasis, each using several cues at once so the order survives a glance:
+ * free is widest, brightest and glows; metered is a plain mid-weight line; permit is a thin,
+ * faded dash. Badge size and opacity in badges.ts follow the same steps.
+ */
+export const kindStyle: Record<
+  Kind,
+  { color: RGB; width: number; alpha: number; glow?: { width: number; alpha: number }; dash?: [number, number] }
+> = {
+  free: { color: [220, 238, 177], width: 11, alpha: 255, glow: { width: 30, alpha: 46 } }, // block-lime
+  metered: { color: [197, 176, 244], width: 4, alpha: 200 }, // block-lilac
+  permit: { color: [243, 201, 182], width: 2, alpha: 105, dash: [3, 4] }, // block-coral
 };

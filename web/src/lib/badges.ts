@@ -9,7 +9,10 @@ import { metresForWalk } from './geo';
 const glyph: Record<Kind, string> = { free: checkCircle, metered: currencyDollar, permit: prohibit };
 
 /** Badge diameter in pixels. Size follows the same hierarchy as the curb lines. */
-export const badgeSize: Record<Kind, number> = { free: 26, metered: 22, permit: 17 };
+export const badgeSize: Record<Kind, number> = { free: 30, metered: 20, permit: 14 };
+
+/** Permit badges fade back with their lines; they mark blocks to skip, not places to go. */
+export const badgeOpacity: Record<Kind, number> = { free: 1, metered: 0.9, permit: 0.6 };
 
 const SIZE = 64;
 
