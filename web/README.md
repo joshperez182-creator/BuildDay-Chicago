@@ -40,3 +40,7 @@ npm run dev
 - Walk times in the list are the backend's straight-line estimates; the walking directions use a real route, so the two can differ by a minute or two.
 - The car and walker are built from simple shapes, not 3D model files.
 - `../src` at the repo root holds an earlier copy of this app with driving directions. It has no `package.json` beside it, so it does not run from there; this folder is the working app.
+
+## 3D models
+
+The car and the walker in `public/models` are by [Kenney](https://kenney.nl) and are CC0 (public domain): the sedan from the Car Kit, repainted, and the character from the 3D Platformer Starter Kit, with only its walk animation kept.

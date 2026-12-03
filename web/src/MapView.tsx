@@ -5,10 +5,10 @@ import workerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?worker&url';
 import { MapboxOverlay } from '@deck.gl/mapbox';
 import { ArcLayer, IconLayer, PathLayer, PolygonLayer } from '@deck.gl/layers';
 import { PathStyleExtension } from '@deck.gl/extensions';
-import { circle, metresForWalk } from './lib/geo';
+import { circle, fromLocal, metresForWalk } from './lib/geo';
 import { badgeIcon, badgeOpacity, badgeSize, toBadges, type Badge } from './lib/badges';
 import { mapStyle } from './lib/mapStyle';
-import { carLayers, metresPerPixel, toTrack, walkerLayers } from './lib/mover';
+import { carLayers, metresPerPixel, pointAt, toTrack, walkerLayers } from './lib/mover';
 import type { Route } from './lib/route';
 import { KINDS, kindStyle, palette } from './lib/theme';
 import type { Area, Building, Curb, Kind, LngLat, Place, Spot, Stage } from './lib/types';
@@ -31,6 +31,8 @@ setWorkerUrl(workerUrl);
 
 const CHICAGO = { center: [-87.66, 41.9] as LngLat, zoom: 11.2, pitch: 0, bearing: 0 };
 const VIEW = { zoom: 15.6, pitch: 56, bearing: -18 };
+/** The drive is watched from just behind the car: close, steep and facing the way it is heading. */
+const CHASE = { zoom: 17.2, pitch: 72 };
 const dash = new PathStyleExtension({ dash: true });
 
 const reducedMotion = () => window.matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -68,7 +70,7 @@ export function MapView({ area, hidden, focus, stage, origin, route, onSelect }:
       container: container.current!,
       style: mapStyle,
       ...CHICAGO,
-      maxPitch: 70,
+      maxPitch: 75,
       minZoom: 9,
       // Credits live in the panel footer instead of a badge on the map.
       attributionControl: false,
@@ -279,6 +281,22 @@ export function MapView({ area, hidden, focus, stage, origin, route, onSelect }:
   const [playing, setPlaying] = useState(true);
   const track = useMemo(() => (route && (stage === 'drive' || stage === 'walk') ? toTrack(route.path) : null), [route, stage]);
   const canAnimate = Boolean(track) && !reducedMotion();
+  // On the drive the camera rides behind the car until the map is moved by hand.
+  const [follow, setFollow] = useState(true);
+  const elapsed = useRef(0);
+  useEffect(() => {
+    elapsed.current = 0;
+    setFollow(true);
+  }, [track]);
+  useEffect(() => {
+    const m = map.current;
+    if (!m) return;
+    const release = (event: { originalEvent?: unknown }) => {
+      if (event.originalEvent) setFollow(false);
+    };
+    m.on('movestart', release);
+    return () => void m.off('movestart', release);
+  }, []);
 
   useEffect(() => {
     const deck = overlay.current;
@@ -288,36 +306,81 @@ export function MapView({ area, hidden, focus, stage, origin, route, onSelect }:
       deck.setProps({ layers: baseLayers });
       return;
     }
-    const LOOP_S = route.mode === 'car' ? 14 : 10;
+    // A long drive gets more time, so the street does not blur past at driver level.
+    const LOOP_S = route.mode === 'car' ? Math.min(48, Math.max(14, track.length / 260)) : 10;
     const HOLD_S = 1.2;
+    const chase = route.mode === 'car' && follow && canAnimate && playing;
+    const progress = (seconds: number) => Math.min(1, (seconds % (LOOP_S + HOLD_S)) / LOOP_S);
+    // From behind the car, the route steps back to a quiet lilac guide so the white car leads the view.
+    const scene = chase
+      ? baseLayers.map((layer) =>
+          layer.id.startsWith('route-') ? layer.clone({ getColor: [...palette.lilac, 150], getWidth: 4 }) : layer,
+        )
+      : baseLayers;
     const draw = (seconds: number) => {
-      const t = Math.min(1, (seconds % (LOOP_S + HOLD_S)) / LOOP_S);
-      const mpp = metresPerPixel(m.getZoom(), track.origin[1]);
-      const mover = route.mode === 'car' ? carLayers(track, t, mpp) : walkerLayers(track, t, mpp, seconds);
-      deck.setProps({ layers: [...baseLayers, ...mover] });
+      const t = progress(seconds);
+      // The car is sized in screen pixels; from behind it is drawn larger, as the subject of the view.
+      const mpp = metresPerPixel(m.getZoom(), track.origin[1]) * (chase ? 3.4 : 1);
+      const mover = route.mode === 'car' ? carLayers(track, t, mpp) : walkerLayers(track, t, mpp, canAnimate && playing);
+      deck.setProps({ layers: [...scene, ...mover] });
     };
 
-    // With reduced motion, or when paused, the traveller waits at the start of the route.
+    // With reduced motion the traveller waits at the start; when paused it holds its place.
     if (!canAnimate || !playing) {
-      draw(0);
-      const redraw = () => draw(0);
+      const at = canAnimate ? elapsed.current : 0;
+      draw(at);
+      const redraw = () => draw(at);
       m.on('zoom', redraw);
       return () => void m.off('zoom', redraw);
     }
+
+    const wide = window.matchMedia('(min-width: 760px)').matches;
+    // Extra room above keeps the car low in the frame, with the road ahead of it.
+    const padding = { ...viewPadding(), top: Math.round(window.innerHeight * (wide ? 0.4 : 0.15)) };
+    const poseAt = (seconds: number) => {
+      const { xy, heading } = pointAt(track, progress(seconds));
+      return { center: fromLocal(xy, track.origin), bearing: 90 - (heading * 180) / Math.PI };
+    };
+
+    const base = elapsed.current;
+    let lead = 0;
+    let bearing = 0;
+    if (chase) {
+      // Settle in behind the car before it pulls away.
+      const pose = poseAt(base);
+      bearing = pose.bearing;
+      lead = base === 0 ? 1300 : 500;
+      m.easeTo({ ...pose, ...CHASE, padding, duration: lead });
+    }
     let frame = 0;
-    const started = performance.now();
+    const startAt = performance.now() + lead;
+    let last = startAt;
     const tick = (now: number) => {
-      draw((now - started) / 1000);
+      const seconds = base + Math.max(0, now - startAt) / 1000;
+      elapsed.current = seconds;
+      draw(seconds);
+      if (chase && now >= startAt) {
+        const pose = poseAt(seconds);
+        // Turn the camera toward the car's heading the short way round, a little each frame.
+        const turn = ((pose.bearing - bearing + 540) % 360) - 180;
+        const restarted = progress(seconds) === 0;
+        bearing += restarted ? turn : turn * Math.min(1, ((now - last) / 1000) * 4);
+        m.jumpTo({ center: pose.center, bearing, ...CHASE, padding });
+      }
+      last = now;
       frame = requestAnimationFrame(tick);
     };
     frame = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(frame);
-  }, [baseLayers, track, route, playing, canAnimate]);
+  }, [baseLayers, track, route, playing, canAnimate, follow]);
 
   const recenter = () => {
     const m = map.current;
     if (!m) return;
-    if (route && (stage === 'drive' || stage === 'walk')) {
+    if (route && stage === 'drive' && canAnimate && playing && !follow) {
+      // Back behind the car.
+      setFollow(true);
+    } else if (route && (stage === 'drive' || stage === 'walk')) {
       const bounds = route.path.reduce((b, p) => b.extend(p), new LngLatBounds(route.path[0], route.path[0]));
       m.fitBounds(bounds, { padding: viewPadding(96), maxZoom: 17, duration: ms(700) });
     } else if (area) m.easeTo({ center: area.center, ...VIEW, padding: viewPadding(), duration: ms(700) });

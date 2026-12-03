@@ -1,12 +1,11 @@
-import { ColumnLayer, PolygonLayer } from '@deck.gl/layers';
+import { ScenegraphLayer } from '@deck.gl/mesh-layers';
 import { fromLocal, toLocal } from './geo';
-import { palette } from './theme';
 import type { LngLat } from './types';
 
 /**
- * The little car and the little walker that travel the route. Both are built from deck.gl
- * primitives (boxes and cylinders) rather than 3D model files, so there is nothing to load.
- * They are sized in screen pixels: a real 4.6 m car would vanish on a citywide route.
+ * The little car and the little walker that travel the route, drawn from two small glTF
+ * models in `public/models`. They are sized in screen pixels: a real 4.6 m car would vanish
+ * on a citywide route.
  */
 
 export interface Track {
@@ -43,72 +42,57 @@ export function pointAt(track: Track, t: number): { xy: [number, number]; headin
 export const metresPerPixel = (zoom: number, lat: number) =>
   (78271.517 * Math.cos((lat * Math.PI) / 180)) / 2 ** zoom;
 
-/** A box footprint: `length` along the heading, `width` across it, shifted `forward` metres. */
-function box(track: Track, xy: [number, number], heading: number, length: number, width: number, forward = 0) {
-  const cos = Math.cos(heading);
-  const sin = Math.sin(heading);
-  const corners: [number, number][] = [
-    [length / 2, width / 2],
-    [length / 2, -width / 2],
-    [-length / 2, -width / 2],
-    [-length / 2, width / 2],
-  ];
-  return corners.map(([l, w]) =>
-    fromLocal([xy[0] + (l + forward) * cos - w * sin, xy[1] + (l + forward) * sin + w * cos], track.origin),
-  );
-}
-
-const material = { ambient: 0.7, diffuse: 0.5, shininess: 10 };
 const CAR_PX = 40;
 const WALKER_PX = 38;
+/** The models' own sizes, in their units: the car's length and the walker's height. */
+const CAR_LENGTH = 2.5;
+const WALKER_HEIGHT = 0.9;
+/** Both models are drawn nose-first along -Z with Y up; this turns that to face the direction of travel. */
+const YAW_OFFSET = -90;
+const models = {
+  car: `${import.meta.env.BASE_URL}models/car.glb`,
+  walker: `${import.meta.env.BASE_URL}models/walker.glb`,
+};
 
-interface Part {
-  polygon: LngLat[];
-  height: number;
-  color: [number, number, number];
+interface Mover {
+  position: LngLat;
+  yaw: number;
 }
 
-/** A low body with a shorter cabin set toward the back: enough to read as a car. */
-export function carLayers(track: Track, t: number, mpp: number) {
+function mover(track: Track, t: number): Mover {
   const { xy, heading } = pointAt(track, t);
+  return { position: fromLocal(xy, track.origin), yaw: (heading * 180) / Math.PI + YAW_OFFSET };
+}
+
+/** A low-poly sedan (Kenney Car Kit, CC0), repainted in the accent magenta so it leads on the navy map. */
+export function carLayers(track: Track, t: number, mpp: number) {
   const k = Math.max(1, (CAR_PX * mpp) / 4.6);
-  const parts: Part[] = [
-    { polygon: box(track, xy, heading, 4.6 * k, 2 * k), height: 0.95 * k, color: palette.white },
-    { polygon: box(track, xy, heading, 2.3 * k, 1.75 * k, -0.35 * k), height: 1.65 * k, color: palette.lilac },
-  ];
   return [
-    new PolygonLayer<Part>({
+    new ScenegraphLayer<Mover>({
       id: 'mover-car',
-      data: parts,
-      getPolygon: (d) => d.polygon,
-      extruded: true,
-      getElevation: (d) => d.height,
-      getFillColor: (d) => d.color,
-      material,
+      data: [mover(track, t)],
+      scenegraph: models.car,
+      getPosition: (d) => d.position,
+      getOrientation: (d) => [0, d.yaw, 90],
+      sizeScale: (4.6 * k) / CAR_LENGTH,
+      _lighting: 'pbr',
     }),
   ];
 }
 
-/** A pawn-shaped figure, body and head, that bobs with each step. */
-export function walkerLayers(track: Track, t: number, mpp: number, seconds: number) {
-  const { xy } = pointAt(track, t);
+/** A little character (Kenney Starter Kit, CC0) that plays its own walk cycle while it moves. */
+export function walkerLayers(track: Track, t: number, mpp: number, walking: boolean) {
   const k = Math.max(0.6, (WALKER_PX * mpp) / 1.9);
-  const [lng, lat] = fromLocal(xy, track.origin);
-  const bob = Math.abs(Math.sin(seconds * 7)) * 0.16 * k;
-  const column = (id: string, z: number, radius: number, height: number) =>
-    new ColumnLayer<{ position: [number, number, number] }>({
-      id,
-      data: [{ position: [lng, lat, z] }],
-      getPosition: (d) => d.position,
-      radius,
-      diskResolution: 20,
-      extruded: true,
-      getElevation: height,
-      getFillColor: palette.white,
-      material,
-    });
   return [
-    column('mover-walker-body', bob, 0.42 * k, 1.2 * k),
-    column('mover-walker-head', bob + 1.3 * k, 0.34 * k, 0.6 * k),
+    new ScenegraphLayer<Mover>({
+      id: 'mover-walker',
+      data: [mover(track, t)],
+      scenegraph: models.walker,
+      getPosition: (d) => d.position,
+      getOrientation: (d) => [0, d.yaw, 90],
+      sizeScale: (1.9 * k) / WALKER_HEIGHT,
+      _animations: { '*': { playing: walking, speed: 1.4 } },
+      _lighting: 'pbr',
+    }),
   ];
 }
