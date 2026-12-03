@@ -1,6 +1,12 @@
 # BuildDay-Chicago
 Permit parking tracker in Chicago
 
+## Watch the demo
+
+[![Curbside: park close, walk the rest. Watch the 20-second demo on YouTube](docs/curbside-video.jpg)](https://youtu.be/jKSp0tAdxNU)
+
+[Watch the 20-second demo on YouTube](https://youtu.be/jKSp0tAdxNU). Music: Sascha Ende, ende.app (CC BY 4.0).
+
 ## Map data
 
 Permit zone lines, address lookup and other parking layers are in [`backend/data`](backend/data). Front-end developers: start with the quick start in [`backend/README.md`](backend/README.md).
