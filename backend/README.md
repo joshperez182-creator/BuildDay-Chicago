@@ -2,6 +2,51 @@
 
 A single Python script that pulls open data from the [Chicago Data Portal](https://data.cityofchicago.org), converts the city's address-range permit zone table into drawable street lines, and writes static files to `data/`. The map front end loads those files directly; there is no server to run.
 
+## Quick start for front-end developers
+
+You only need the files in `data/`. Nothing here has to be run.
+
+**What each permit line means.** Every feature in `data/permit_zones.geojson` has a `kind`:
+
+| `kind` | Meaning for a driver | Suggested style |
+|---|---|---|
+| `"permit_required"` | A permit for that `zone` is needed to park here during enforcement hours | Solid, strong colour |
+| `"buffer"` | Anyone may park here. Residents of the block may buy the neighbouring zone's permit | Dashed or muted, or hide it |
+
+Each feature also has a ready-made `label`, such as `"Zone 383: permit required"`, for popups.
+
+**Draw the layer (Leaflet):**
+
+```js
+const zones = await fetch('backend/data/permit_zones.geojson').then(r => r.json());
+
+L.geoJSON(zones, {
+  style: f => f.properties.kind === 'buffer'
+    ? { color: '#e39a1c', weight: 2, dashArray: '4 4' }
+    : { color: '#c8324b', weight: 3 },
+  onEachFeature: (f, layer) => layer.bindPopup(
+    `${f.properties.label}<br>${f.properties.address_low}–${f.properties.address_high} ${f.properties.street} (${f.properties.side} side)`
+  ),
+}).addTo(map);
+```
+
+To show only where a permit is needed, add `filter: f => f.properties.kind === 'permit_required'`.
+
+**Look up an address.** Include `permit-lookup.js` with a `<script>` tag (it adds `window.PermitLookup`), then:
+
+```js
+const lookup = await fetch('backend/data/permit_lookup.json').then(r => r.json());
+
+const hit = PermitLookup.find(lookup, '1040 W Monroe St');
+// { street: 'W MONROE ST', number: 1040, low: 1000, high: 1098, side: 'even',
+//   zone: '2235', kind: 'permit_required', drawn: true, row_id: '15135' }
+// null when the address is in no permit zone or buffer
+```
+
+It accepts loose input such as `"1040 west monroe street, Chicago, IL"` or `"1040 w monroe"`. `drawn` says whether the block has a line in `permit_zones.geojson`; match on `row_id` to find and zoom to it.
+
+**Limits to design around.** The data has no enforcement hours, and a `null` lookup means "no residential permit zone", not "legal to park": meters, loading zones and other restrictions are not covered. See [Known limits](#known-limits).
+
 ## Run it
 
 ```
@@ -20,6 +65,7 @@ All coordinates are longitude/latitude (WGS84).
 |---|---|
 | `permit_zones.geojson` | One feature per active permit row, drawn on its side of the street |
 | `permit_lookup.json` | Address search index for permit zones |
+| `../permit-lookup.js` | Small helper that searches the index by typed address |
 | `winter_overnight.geojson` | Streets with the 3–7 a.m. ban, 1 Dec to 1 Apr |
 | `snow_routes.geojson` | Streets where parking is banned with 2+ inches of snow |
 | `street_sweeping.geojson` | 2026 sweeping zones with scheduled days per month |
@@ -37,7 +83,9 @@ Geometry is a `MultiLineString`. Properties:
 | `street` | `"W MONROE ST"` | |
 | `address_low`, `address_high` | `1000`, `1098` | Address range the row covers |
 | `side` | `"even"` | `"even"` or `"odd"` side of the street |
-| `buffer` | `false` | The city's buffer flag. Per `chicago_permit_parking_data_guide.md`, residents of a buffer block can buy the zone permit but the block itself is not permit-restricted, so style these differently (about 1,400 rows) |
+| `kind` | `"permit_required"` | `"permit_required"` or `"buffer"`; see the quick start above |
+| `label` | `"Zone 2235: permit required"` | Ready-made text for popups |
+| `buffer` | `false` | Same information as `kind`, as true/false |
 | `ward_low`, `ward_high` | `25`, `25` | |
 | `match` | `"exact"` | How the row was placed: `exact`, `street_type` or `nearest_block` (see below). The last two are less certain |
 | `row_id` | `"15135"` | The city's record ID |
@@ -46,13 +94,15 @@ Lines are shifted 6 m off the street centerline toward their side, so the even a
 
 ### `permit_lookup.json`
 
-An object keyed by street name. Each value is a list of `[address_low, address_high, parity, zone, row_id]`, with parity `"E"` or `"O"`:
+An object keyed by street name. Each value is a list of records sorted by address:
 
 ```json
-{ "W MONROE ST": [[1000, 1098, "E", "2235", "15135"], [1001, 1199, "O", "2235", "12349"]] }
+{ "W MONROE ST": [
+    { "low": 1000, "high": 1098, "side": "even", "zone": "2235", "kind": "permit_required", "drawn": true, "row_id": "15135" }
+] }
 ```
 
-To answer "is 1040 W Monroe St in a permit zone?": upper-case the street, find its list, and pick the entry whose range contains 1040 and whose parity matches (1040 is even). Use `row_id` to find and zoom to the matching feature in `permit_zones.geojson`. The lookup includes every active row, including the few that could not be drawn.
+An address matches a record when the house number is between `low` and `high` and its parity matches `side`. `permit-lookup.js` does this for you. The index includes every active row, including the few that could not be drawn (`drawn: false`).
 
 ### Other layers
 

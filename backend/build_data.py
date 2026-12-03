@@ -329,9 +329,17 @@ def build_permit_layer(permit_rows: list[dict], centerlines: list[dict]):
         parity = (row.get("odd_even") or "").strip().upper()
         zone = (row.get("zone") or "").strip()
         parts, how, reason = match_permit_row(row, exact, loose)
+        side = "even" if parity == "E" else "odd"
+        is_buffer = (row.get("buffer") or "").upper() == "Y"
+        # "permit_required": a zone permit is needed to park here during enforcement hours.
+        # "buffer": anyone may park here; residents of the block may buy the zone's permit.
+        kind = "buffer" if is_buffer else "permit_required"
 
         # every active row goes in the lookup, even if it could not be drawn
-        lookup[street].append([lo, hi, parity, zone, row.get("row_id")])
+        lookup[street].append({
+            "low": lo, "high": hi, "side": side, "zone": zone, "kind": kind,
+            "drawn": bool(parts), "row_id": row.get("row_id"),
+        })
 
         if not parts:
             unmatched.append({**{k: row.get(k, "") for k in (
@@ -346,16 +354,19 @@ def build_permit_layer(permit_rows: list[dict], centerlines: list[dict]):
                 "street": street,
                 "address_low": lo,
                 "address_high": hi,
-                "side": "even" if parity == "E" else "odd",
+                "side": side,
+                "kind": kind,
+                "buffer": is_buffer,
+                "label": (f"Buffer block for zone {zone}: no permit needed to park"
+                          if is_buffer else f"Zone {zone}: permit required"),
                 "match": how,
-                "buffer": (row.get("buffer") or "").upper() == "Y",
                 "ward_low": to_int(row.get("ward_low")),
                 "ward_high": to_int(row.get("ward_high")),
             },
             "geometry": {"type": "MultiLineString", "coordinates": round_coords(parts)},
         })
     for street in lookup:
-        lookup[street].sort(key=lambda r: (r[0] or 0, r[2]))
+        lookup[street].sort(key=lambda r: (r["low"] or 0, r["side"]))
     return features, unmatched, dict(sorted(lookup.items()))
 
 
