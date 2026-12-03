@@ -1,5 +1,5 @@
 {
-  "generated_at": "2026-12-03T01:30:51+00:00",
+  "generated_at": "2026-12-03T01:41:59+00:00",
   "source": "https://data.cityofchicago.org",
   "datasets": {
     "permit_zones": {
@@ -25,6 +25,10 @@
     "wards": {
       "id": "p293-wvbd",
       "source_updated": "2022-06-15"
+    },
+    "downtown": {
+      "id": "fe34-kcci",
+      "source_updated": "2013-06-10"
     }
   },
   "feature_counts": {
@@ -32,7 +36,30 @@
     "winter_overnight": 20,
     "snow_routes": 144,
     "street_sweeping": 838,
-    "wards": 50
+    "wards": 50,
+    "meters": 4638,
+    "parking_spots": 81916
+  },
+  "meters": {
+    "source": "https://github.com/stevevance/Chicago-Parking-Meters",
+    "snapshot": "2019-06-26",
+    "note": "Third-party copy of the meter operator's public map; no rates or hours; not city open data"
+  },
+  "parking_spots": {
+    "block_sides_considered": 109645,
+    "kept": 81916,
+    "left_out": {
+      "permit required": 10583,
+      "metered or loading zone": 3427,
+      "block too short": 2751,
+      "not an ordinary open street": 10968
+    },
+    "meters_placed": {
+      "by_address": 4537,
+      "by_distance": 79,
+      "unplaced": 22
+    },
+    "includes_meters": true
   },
   "permit_join": {
     "active_rows": 9947,

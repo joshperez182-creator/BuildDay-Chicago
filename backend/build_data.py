@@ -36,6 +36,7 @@ DATASETS = {
     "snow_routes": "i6k4-giaj",       # 2-inch snow ban
     "sweeping_zones": "2r7q-emq3",    # 2026 season; the city issues a new ID each year
     "wards": "p293-wvbd",             # 2023- ward boundaries
+    "downtown": "fe34-kcci",          # Central Business District boundary
 }
 
 SIDE_OFFSET_M = 6.0   # how far permit lines are pushed off the centerline, toward their side
@@ -50,7 +51,8 @@ SUFFIX_WORDS = {"N": "NORTH", "S": "SOUTH", "E": "EAST", "W": "WEST"}
 
 def fetch_all(dataset_id: str, select: str | None = None, cache: Path | None = None) -> list[dict]:
     """Download every row of a Socrata dataset, paging until exhausted."""
-    cache_file = cache / f"{dataset_id}.json" if cache else None
+    tag = f"-{abs(hash_text(select))}" if select else ""
+    cache_file = cache / f"{dataset_id}{tag}.json" if cache else None
     if cache_file and cache_file.exists():
         return json.loads(cache_file.read_text())
 
@@ -71,6 +73,14 @@ def fetch_all(dataset_id: str, select: str | None = None, cache: Path | None = N
         cache.mkdir(parents=True, exist_ok=True)
         cache_file.write_text(json.dumps(rows))
     return rows
+
+
+def hash_text(text: str) -> int:
+    """Small stable hash (Python's built-in hash() changes between runs)."""
+    h = 0
+    for ch in text:
+        h = (h * 31 + ord(ch)) % 1_000_000_007
+    return h
 
 
 def fetch_updated_at(dataset_id: str) -> str | None:
@@ -202,7 +212,7 @@ def build_centerline_index(centerlines: list[dict]):
     """Index street sides by (direction, name, type) and by (direction, name)."""
     exact = defaultdict(list)
     loose = defaultdict(list)
-    for seg in centerlines:
+    for seg_no, seg in enumerate(centerlines):
         lines = as_lines(seg.get("the_geom"))
         if not lines:
             continue
@@ -219,8 +229,12 @@ def build_centerline_index(centerlines: list[dict]):
             f, t = to_int(seg.get(f"{side}_f_add")), to_int(seg.get(f"{side}_t_add"))
             if f is None or t is None or (f == 0 and t == 0):
                 continue
+            display = " ".join(x for x in (pre, name, SUFFIX_WORDS.get(suf, ""), typ) if x)
             entry = {"from": f, "to": t, "side": side, "line": line, "type": typ,
-                     "id": seg.get("trans_id")}
+                     "key": (seg_no, side), "street": display,
+                     "class": (seg.get("class") or "").strip(),
+                     "status": (seg.get("status") or "").strip().upper(),
+                     "tiered": (seg.get("tiered") or "").strip().upper() == "Y"}
             for n in names:
                 exact[(pre, n, typ)].append(entry)
                 loose[(pre, n)].append(entry)
@@ -253,7 +267,7 @@ def _draw(c, lo, hi):
     return offset_line(line, (1.0 if c["side"] == "l" else -1.0) * SIDE_OFFSET_M)
 
 
-def match_permit_row(row: dict, exact, loose):
+def match_permit_row(row: dict, exact, loose, used: list | None = None):
     """Find the street sides a permit row covers.
 
     Returns (parts, how, reason_if_none). `how` records which rule matched:
@@ -282,6 +296,8 @@ def match_permit_row(row: dict, exact, loose):
         hits = [c for c in cands if _is_even(c) == want_even
                 and _span(c)[0] <= hi and _span(c)[1] >= lo]
         if hits:
+            if used is not None:
+                used.extend(hits)
             return [_draw(c, lo, hi) for c in hits], how, None
 
     # No block is numbered for this range. If the nearest block on this side is only a
@@ -302,6 +318,8 @@ def match_permit_row(row: dict, exact, loose):
         at_to_end = beyond_high_end == (t >= f)
         frac = (1.0 - share, 1.0) if at_to_end else (0.0, share)
         line = clip_line(best["line"], *frac)
+        if used is not None:
+            used.append(best)
         sign = 1.0 if best["side"] == "l" else -1.0
         return [offset_line(line, sign * SIDE_OFFSET_M)], "nearest_block", None
 
@@ -312,9 +330,14 @@ def match_permit_row(row: dict, exact, loose):
     return [], None, "centerline data has no block near these house numbers on this street"
 
 
-def build_permit_layer(permit_rows: list[dict], centerlines: list[dict]):
-    exact, loose = build_centerline_index(centerlines)
+def build_permit_layer(permit_rows: list[dict], exact, loose):
+    """Returns (features, unmatched, lookup, taken).
+
+    `taken` maps a block side's key to "permit_required" or "buffer" for every block
+    side a permit row touches, so the parking spots layer can leave those out.
+    """
     features, unmatched, lookup = [], [], defaultdict(list)
+    taken: dict = {}
     for row in permit_rows:
         if (row.get("status") or "").upper() != "ACTIVE":
             continue
@@ -328,9 +351,13 @@ def build_permit_layer(permit_rows: list[dict], centerlines: list[dict]):
         lo, hi = to_int(row.get("address_range_low")), to_int(row.get("address_range_high"))
         parity = (row.get("odd_even") or "").strip().upper()
         zone = (row.get("zone") or "").strip()
-        parts, how, reason = match_permit_row(row, exact, loose)
+        used: list = []
+        parts, how, reason = match_permit_row(row, exact, loose, used)
         side = "even" if parity == "E" else "odd"
         is_buffer = (row.get("buffer") or "").upper() == "Y"
+        for c in used:
+            if not is_buffer or c["key"] not in taken:
+                taken[c["key"]] = "buffer" if is_buffer else "permit_required"
         # "permit_required": a zone permit is needed to park here during enforcement hours.
         # "buffer": anyone may park here; residents of the block may buy the zone's permit.
         kind = "buffer" if is_buffer else "permit_required"
@@ -367,7 +394,7 @@ def build_permit_layer(permit_rows: list[dict], centerlines: list[dict]):
         })
     for street in lookup:
         lookup[street].sort(key=lambda r: (r["low"] or 0, r["side"]))
-    return features, unmatched, dict(sorted(lookup.items()))
+    return features, unmatched, dict(sorted(lookup.items())), taken
 
 
 # --------------------------------------------------------------------------
@@ -413,6 +440,266 @@ def ward_props(r: dict) -> dict:
 
 
 # --------------------------------------------------------------------------
+# Parking meters (not city open data; see README)
+# --------------------------------------------------------------------------
+
+METERS_SOURCE = Path(__file__).parent / "sources" / "chicago_parking_meters_2019-06-26.geojson"
+METERS_SNAPSHOT = "2019-06-26"
+
+
+def build_meter_layer(source: Path) -> list[dict]:
+    """Pay boxes from a June 2019 snapshot of the meter operator's public map.
+
+    One point per pay box. A pay box serves the metered spaces on its block, so the
+    point marks a metered block rather than a single space.
+    """
+    raw = json.loads(source.read_text())
+    feats = []
+    for f in raw["features"]:
+        p = f["properties"]
+        if (p.get("status") or "").lower() != "active" or not f.get("geometry"):
+            continue
+        address = re.sub(r"\s+", " ", (p.get("address") or "").upper()).strip()
+        m = re.match(r"^(\d+)\s+(.*)$", address)
+        number = int(m.group(1)) if m else None
+        is_loading = "CLZ" in (p.get("type") or "").upper()
+        spaces = to_int(p.get("spaces"))
+        feats.append({
+            "type": "Feature",
+            "properties": {
+                "meter_id": str(p.get("meter_id")),
+                "kind": "loading_zone" if is_loading else "metered",
+                "address": address,
+                "street": m.group(2) if m else None,
+                "number": number,
+                "side": None if number is None else ("even" if number % 2 == 0 else "odd"),
+                "spaces": spaces,
+                "label": (f"Commercial loading zone, {address}" if is_loading
+                          else f"Metered parking, about {spaces} spaces, {address}"),
+                "as_of": METERS_SNAPSHOT,
+            },
+            "geometry": {"type": "Point", "coordinates": round_coords(f["geometry"]["coordinates"][:2])},
+        })
+    return feats
+
+
+# --------------------------------------------------------------------------
+# Parking spots: block sides with no permit zone or meter on record
+# --------------------------------------------------------------------------
+
+# Street classes in the centerline table that are ordinary streets. The table has no
+# published key; these meanings are read off the data (1 = expressways, 5 = named alleys,
+# other codes = ramps, rivers and similar).
+SPOT_CLASSES = {"2": "arterial", "3": "collector", "4": "local"}
+SPOT_MIN_LENGTH_M = 20.0     # shorter stubs have no room for a car
+NEAR_RESTRICTION_M = 15.0    # a block this close to a winter/snow route line is on that route
+METER_MAX_GAP = 40           # house numbers a meter address may sit outside a block's range
+FLAG_WINTER, FLAG_SNOW, FLAG_BUFFER, FLAG_DOWNTOWN = 1, 2, 4, 8
+STREET_TYPES = {"ST", "AVE", "BLVD", "PL", "CT", "DR", "RD", "PKWY", "TER", "LN", "WAY", "HWY", "PLZ"}
+
+
+def point_at_fraction(line: list[list[float]], frac: float) -> list[float]:
+    total = line_length_m(line)
+    target, walked = total * frac, 0.0
+    for a, b in zip(line, line[1:]):
+        seg = _dist_m(a, b)
+        if seg > 0 and walked + seg >= target:
+            t = (target - walked) / seg
+            return [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t]
+        walked += seg
+    return list(line[-1])
+
+
+def _point_segment_m(p, a, b) -> float:
+    kx = _m_per_deg_lon(p[1])
+    px, py = p[0] * kx, p[1] * M_PER_DEG_LAT
+    ax, ay, bx, by = a[0] * kx, a[1] * M_PER_DEG_LAT, b[0] * kx, b[1] * M_PER_DEG_LAT
+    dx, dy = bx - ax, by - ay
+    d2 = dx * dx + dy * dy
+    t = 0.0 if d2 == 0 else max(0.0, min(1.0, ((px - ax) * dx + (py - ay) * dy) / d2))
+    return math.hypot(px - (ax + t * dx), py - (ay + t * dy))
+
+
+class LineGrid:
+    """Answers "is this point within N metres of any of these lines?" quickly."""
+
+    CELL = 0.003  # degrees, roughly 250-330 m
+
+    def __init__(self, features: list[dict]):
+        self.cells = defaultdict(list)
+        for f in features:
+            for line in as_lines(f.get("geometry")):
+                for a, b in zip(line, line[1:]):
+                    x0, x1 = sorted((a[0], b[0]))
+                    y0, y1 = sorted((a[1], b[1]))
+                    for cx in range(int(x0 // self.CELL), int(x1 // self.CELL) + 1):
+                        for cy in range(int(y0 // self.CELL), int(y1 // self.CELL) + 1):
+                            self.cells[(cx, cy)].append((a, b))
+
+    def near(self, p, max_m: float) -> bool:
+        cx, cy = int(p[0] // self.CELL), int(p[1] // self.CELL)
+        for dx in (-1, 0, 1):
+            for dy in (-1, 0, 1):
+                for a, b in self.cells.get((cx + dx, cy + dy), ()):
+                    if _point_segment_m(p, a, b) <= max_m:
+                        return True
+        return False
+
+
+class PolygonGrid:
+    """Answers "which polygon contains this point?" (used for street sweeping sections)."""
+
+    CELL = 0.01
+
+    def __init__(self, features: list[dict], value):
+        self.cells = defaultdict(list)
+        for f in features:
+            geom = f.get("geometry") or {}
+            polys = geom.get("coordinates", [])
+            if geom.get("type") == "Polygon":
+                polys = [polys]
+            for rings in polys:
+                xs = [c[0] for c in rings[0]]
+                ys = [c[1] for c in rings[0]]
+                item = (min(xs), max(xs), min(ys), max(ys), rings, value(f))
+                for cx in range(int(item[0] // self.CELL), int(item[1] // self.CELL) + 1):
+                    for cy in range(int(item[2] // self.CELL), int(item[3] // self.CELL) + 1):
+                        self.cells[(cx, cy)].append(item)
+
+    @staticmethod
+    def _inside(p, rings) -> bool:
+        x, y, inside = p[0], p[1], False
+        for ring in rings:  # crossing count over outer ring and holes together
+            for (x1, y1), (x2, y2) in zip(ring, ring[1:]):
+                if (y1 > y) != (y2 > y) and x < (x2 - x1) * (y - y1) / (y2 - y1) + x1:
+                    inside = not inside
+        return inside
+
+    def find(self, p):
+        for x0, x1, y0, y1, rings, val in self.cells.get((int(p[0] // self.CELL), int(p[1] // self.CELL)), ()):
+            if x0 <= p[0] <= x1 and y0 <= p[1] <= y1 and self._inside(p, rings):
+                return val
+        return None
+
+
+def all_block_sides(loose) -> list[dict]:
+    """Every numbered street side in the centerline index, once each."""
+    seen, out = set(), []
+    for entries in loose.values():
+        for c in entries:
+            if c["key"] not in seen:
+                seen.add(c["key"])
+                out.append(c)
+    out.sort(key=lambda c: c["key"])
+    return out
+
+
+def metered_block_sides(meters: list[dict], exact, loose, sides: list[dict]):
+    """Block sides that have a meter pay box (or commercial loading zone) on them.
+
+    Matched by the pay box's street address; where that fails, by the nearest block
+    side within 40 m of the pay box.
+    """
+    mid_grid = defaultdict(list)
+    for c in sides:
+        m = point_at_fraction(c["line"], 0.5)
+        mid_grid[(int(m[0] // 0.002), int(m[1] // 0.002))].append((m, c))
+
+    keys, by_address, by_distance, missed = set(), 0, 0, 0
+    for f in meters:
+        p = f["properties"]
+        words = (p.get("street") or "").split()
+        pre = words.pop(0) if words and words[0] in SUFFIX_WORDS else ""
+        typ = words.pop() if len(words) > 1 and words[-1] in STREET_TYPES else ""
+        name = clean_name(" ".join(words))
+        number = p.get("number")
+        cands = [c for c in (exact.get((pre, name, typ)) or loose.get((pre, name)) or [])
+                 if number is not None and _is_even(c) == (number % 2 == 0)]
+        hits = [c for c in cands if _span(c)[0] <= number <= _span(c)[1]]
+        if not hits and cands:
+            gap = lambda c: max(_span(c)[0] - number, number - _span(c)[1])
+            best = min(cands, key=gap)
+            if gap(best) <= METER_MAX_GAP:
+                hits = [best]
+        if hits:
+            by_address += 1
+        else:
+            pt = f["geometry"]["coordinates"]
+            gx, gy = int(pt[0] // 0.002), int(pt[1] // 0.002)
+            near = [(_dist_m(pt, m), c) for dx in (-1, 0, 1) for dy in (-1, 0, 1)
+                    for m, c in mid_grid.get((gx + dx, gy + dy), ())]
+            near = [n for n in near if n[0] <= 40.0]
+            if near:
+                hits = [min(near, key=lambda n: n[0])[1]]
+                by_distance += 1
+            else:
+                missed += 1
+        keys.update(c["key"] for c in hits)
+    return keys, {"by_address": by_address, "by_distance": by_distance, "unplaced": missed}
+
+
+def build_spots(sides, taken, metered_keys, winter, snow, sweeping, downtown):
+    """Compact table of block sides where no permit zone or meter is on record."""
+    winter_grid, snow_grid = LineGrid(winter), LineGrid(snow)
+    sweep_grid = PolygonGrid(sweeping, lambda f: f["properties"].get("ward_section"))
+    downtown_grid = PolygonGrid(downtown, lambda f: True)
+    streets: dict[str, int] = {}
+    sections: dict[str, int] = {}
+    rows = []
+    skipped = Counter()
+    for c in sides:
+        if c["class"] not in SPOT_CLASSES or c["status"] != "N" or c["tiered"]:
+            skipped["not an ordinary open street"] += 1
+            continue
+        if line_length_m(c["line"]) < SPOT_MIN_LENGTH_M:
+            skipped["block too short"] += 1
+            continue
+        if taken.get(c["key"]) == "permit_required":
+            skipped["permit required"] += 1
+            continue
+        if c["key"] in metered_keys:
+            skipped["metered or loading zone"] += 1
+            continue
+        centre = point_at_fraction(c["line"], 0.5)
+        sign = 1.0 if c["side"] == "l" else -1.0
+        spot = point_at_fraction(offset_line(c["line"], sign * SIDE_OFFSET_M), 0.5)
+        flags = 0
+        if winter_grid.near(centre, NEAR_RESTRICTION_M):
+            flags |= FLAG_WINTER
+        if snow_grid.near(centre, NEAR_RESTRICTION_M):
+            flags |= FLAG_SNOW
+        if taken.get(c["key"]) == "buffer":
+            flags |= FLAG_BUFFER
+        if downtown_grid.find(centre):
+            # almost all kerb space in the Central Business District is metered or no-parking
+            flags |= FLAG_DOWNTOWN
+        section = sweep_grid.find(centre)
+        low, high = _span(c)
+        rows.append([
+            round(spot[1], 5), round(spot[0], 5),
+            streets.setdefault(c["street"], len(streets)),
+            low, high,
+            0 if _is_even(c) else 1,
+            int(c["class"]),
+            flags,
+            -1 if section is None else sections.setdefault(section, len(sections)),
+        ])
+    table = {
+        "about": "Block sides with no residential permit zone or meter on record. Candidates, "
+                 "not guarantees: signs, hydrants, driveways and loading zones are not in the data.",
+        "fields": ["lat", "lng", "street", "low", "high", "side", "class", "flags", "sweep"],
+        "side_values": ["even", "odd"],
+        "class_values": {k: v for k, v in SPOT_CLASSES.items()},
+        "flag_bits": {"winter_overnight_ban": FLAG_WINTER, "snow_route": FLAG_SNOW,
+                      "buffer_block": FLAG_BUFFER, "downtown": FLAG_DOWNTOWN},
+        "streets": list(streets),
+        "sweep_sections": list(sections),
+        "rows": rows,
+    }
+    return table, skipped
+
+
+# --------------------------------------------------------------------------
 # Main
 # --------------------------------------------------------------------------
 
@@ -435,13 +722,15 @@ def main() -> int:
     print("Downloading street centerlines (largest download, about a minute)...")
     centerlines = fetch_all(
         DATASETS["centerlines"],
-        select="trans_id,pre_dir,street_nam,street_typ,suf_dir,l_f_add,l_t_add,r_f_add,r_t_add,the_geom",
+        select="trans_id,pre_dir,street_nam,street_typ,suf_dir,l_f_add,l_t_add,r_f_add,r_t_add,"
+               "class,status,tiered,the_geom",
         cache=cache,
     )
     print(f"  {len(centerlines)} segments")
 
     print("Joining permit zones to streets...")
-    features, unmatched, lookup = build_permit_layer(permits, centerlines)
+    exact, loose = build_centerline_index(centerlines)
+    features, unmatched, lookup, taken = build_permit_layer(permits, exact, loose)
     active = len(features) + len(unmatched)
     rate = len(features) / active if active else 0
     print(f"  {len(features)} of {active} active rows drawn ({rate:.1%}); {len(unmatched)} unmatched")
@@ -461,6 +750,7 @@ def main() -> int:
         writer.writerows(unmatched)
 
     counts = {"permit_zones": len(features)}
+    layers = {}
     for name, key, props, places in [
         ("winter_overnight", "winter_overnight", restriction_props, 6),
         ("snow_routes", "snow_routes", restriction_props, 6),
@@ -470,14 +760,52 @@ def main() -> int:
         print(f"Downloading {name}...")
         feats = simple_layer(fetch_all(DATASETS[key], cache=cache), props, places)
         write_geojson(out / f"{name}.geojson", feats)
+        layers[name] = feats
         counts[name] = len(feats)
         print(f"  {len(feats)} features")
+
+    meters = []
+    if METERS_SOURCE.exists():
+        meters = build_meter_layer(METERS_SOURCE)
+        write_geojson(out / "meters.geojson", meters)
+        counts["meters"] = len(meters)
+        print(f"Meters: {len(meters)} active pay boxes from the {METERS_SNAPSHOT} snapshot")
+    else:
+        print(f"Meters: skipped, {METERS_SOURCE.name} not found in sources/")
+
+    print("Building parking spots (about a minute)...")
+    sides = all_block_sides(loose)
+    metered_keys, meter_match = metered_block_sides(meters, exact, loose, sides)
+    downtown = simple_layer(fetch_all(DATASETS["downtown"], cache=cache), lambda r: {}, 5)
+    spots, skipped = build_spots(sides, taken, metered_keys, layers["winter_overnight"],
+                                 layers["snow_routes"], layers["street_sweeping"], downtown)
+    (out / "parking_spots.json").write_text(json.dumps(spots, separators=(",", ":")))
+    schedule = {f["properties"]["ward_section"]: f["properties"]["schedule"]
+                for f in layers["street_sweeping"] if f["properties"].get("ward_section")}
+    (out / "sweeping_schedule.json").write_text(json.dumps(schedule, separators=(",", ":")))
+    counts["parking_spots"] = len(spots["rows"])
+    print(f"  {len(spots['rows'])} block sides kept of {len(sides)}")
+    for why, n in skipped.most_common():
+        print(f"    {n:6d}  left out: {why}")
+    print(f"  meters placed: {meter_match}")
 
     metadata = {
         "generated_at": dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds"),
         "source": PORTAL,
         "datasets": {k: {"id": v, "source_updated": fetch_updated_at(v)} for k, v in DATASETS.items()},
         "feature_counts": counts,
+        "meters": {
+            "source": "https://github.com/stevevance/Chicago-Parking-Meters",
+            "snapshot": METERS_SNAPSHOT,
+            "note": "Third-party copy of the meter operator's public map; no rates or hours; not city open data",
+        },
+        "parking_spots": {
+            "block_sides_considered": len(sides),
+            "kept": len(spots["rows"]),
+            "left_out": dict(skipped),
+            "meters_placed": meter_match,
+            "includes_meters": bool(meters),
+        },
         "permit_join": {
             "active_rows": active,
             "drawn": len(features),

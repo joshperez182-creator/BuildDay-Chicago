@@ -45,6 +45,34 @@ const hit = PermitLookup.find(lookup, '1040 W Monroe St');
 
 It accepts loose input such as `"1040 west monroe street, Chicago, IL"` or `"1040 w monroe"`. `drawn` says whether the block has a line in `permit_zones.geojson`; match on `row_id` to find and zoom to it.
 
+**Find the nearest place to park.** `data/parking_spots.json` lists 81,916 block sides with no permit zone or meter on record. Include `parking-spots.js` (it adds `window.ParkingSpots`), then:
+
+```js
+const spots = ParkingSpots.decode(await fetch('backend/data/parking_spots.json').then(r => r.json()));
+const sweeping = await fetch('backend/data/sweeping_schedule.json').then(r => r.json()); // optional
+
+const best = ParkingSpots.nearest(spots, { lat: 41.9484, lng: -87.6553 }, { limit: 5, sweeping });
+// [{ id: 's57172', name: '3601-3651 N Seminary Ave (odd side)', lat: 41.94..., lng: -87.65...,
+//    meters: 119, walkMinutes: 2, streetClass: 'local', warnings: [] }, ...]
+```
+
+Each result has `id`, `name`, `lat` and `lng`, which is the shape the parking list in `index.html` already uses. `meters` is straight-line distance and `walkMinutes` is an estimate from it, not a routed walk. An empty list means nothing qualified within `maxMeters`.
+
+| Option | Default | Effect |
+|---|---|---|
+| `limit` | `5` | How many spots to return |
+| `maxMeters` | `800` | Straight-line search radius |
+| `date` | now | When the car will be parked; drives the seasonal rules |
+| `overnight` | `true` | In season (Dec 1 to Apr 1), skip winter overnight ban streets |
+| `snow` | `false` | Skip snow routes (set when 2+ inches are on the ground) |
+| `sweeping` | none | Pass the sweeping schedule to skip blocks being swept on `date` |
+| `mainStreets` | `false` | Also offer arterials and collectors |
+| `downtown` | `false` | Also offer blocks in the Central Business District |
+
+Main streets and downtown are off by default because unmetered kerb space there is usually signed no-parking, which the data cannot see. Spots that are returned but carry a rule (snow route, buffer block and so on) list it in `warnings`.
+
+A spot is a candidate, not a guarantee: one point per block side, with no knowledge of signs, hydrants, driveways or whether a space is actually empty.
+
 **Limits to design around.** The data has no enforcement hours, and a `null` lookup means "no residential permit zone", not "legal to park": meters, loading zones and other restrictions are not covered. See [Known limits](#known-limits).
 
 ## Run it
@@ -70,6 +98,10 @@ All coordinates are longitude/latitude (WGS84).
 | `snow_routes.geojson` | Streets where parking is banned with 2+ inches of snow |
 | `street_sweeping.geojson` | 2026 sweeping zones with scheduled days per month |
 | `wards.geojson` | Ward boundaries (2023 onward) |
+| `parking_spots.json` | Block sides with no permit zone or meter on record, as a compact table |
+| `sweeping_schedule.json` | Street sweeping days by ward section, for use with the spots |
+| `../parking-spots.js` | Helper that decodes the spots table and finds the nearest ones |
+| `meters.geojson` | Parking meter pay boxes, June 2019 snapshot. Built only when the source file is in `sources/`; not city open data, see below |
 | `unmatched_permit_rows.csv` | Active permit rows that could not be drawn, with the reason |
 | `metadata.json` | Build time, source dataset IDs and dates, feature counts, match rate |
 
@@ -108,6 +140,28 @@ An address matches a record when the house number is between `low` and `high` an
 
 `winter_overnight.geojson` and `snow_routes.geojson` have `street`, `from`, `to` and `restriction`. `street_sweeping.geojson` has `ward`, `section`, `ward_section` and `schedule`, an object such as `{"april": [1, 2], "may": [13, 14]}` listing the days of each month. `wards.geojson` has `ward`.
 
+### `meters.geojson`
+
+One point per active pay box (4,638, covering about 36,600 spaces). A pay box serves the metered spaces on its block, so treat a point as "this block side is metered", not as a single space. Properties: `kind` (`"metered"` or `"loading_zone"`), `address`, `street`, `number`, `side`, `spaces`, `label`, `meter_id` and `as_of`.
+
+This layer is not from the city. It is built from `sources/chicago_parking_meters_2019-06-26.geojson`, a copy of the meter operator's public map saved by Steven Vance in June 2019 ([stevevance/Chicago-Parking-Meters](https://github.com/stevevance/Chicago-Parking-Meters)). That repository has no licence, the data is several years old, and it has no rates or hours. Meters have been added and removed since.
+
+### `parking_spots.json`
+
+A compact table rather than GeoJSON, to keep 81,916 rows at 3.7 MB. `ParkingSpots.decode()` turns it into objects; the raw layout is:
+
+```json
+{ "fields": ["lat", "lng", "street", "low", "high", "side", "class", "flags", "sweep"],
+  "streets": ["S YALE AVE", "..."], "sweep_sections": ["2009", "..."],
+  "rows": [[41.78051, -87.63193, 0, 6228, 6248, 0, 4, 0, 0]] }
+```
+
+`street` and `sweep` are indexes into `streets` and `sweep_sections` (`-1` for no section). `side` is 0 for even, 1 for odd. `class` is 2 arterial, 3 collector, 4 local. `flags` is a sum of 1 winter overnight ban, 2 snow route, 4 permit buffer block, 8 downtown.
+
+How a block side gets in: it is an ordinary open street (class 2 to 4, not private, vacated, under construction or multi-level), at least 20 m long, no permit-required row touches it, and no meter pay box or commercial loading zone sits on it. The point is the middle of the block, on its side of the street. The class meanings are read off the data; the city publishes no key for them.
+
+Of 109,645 numbered block sides, 10,968 are not ordinary streets, 10,583 need a permit, 3,427 are metered and 2,751 are too short.
+
 ## How the permit join works
 
 The permit table has no coordinates, only rows like "1000–1098 W Monroe St, even side, zone 2235". The street centerline table has one line per block with the address range on each side. The script matches the two on direction, street name and type, keeps the side whose house-number parity matches, and keeps blocks whose address range overlaps. Where a permit row covers only part of a block, the line is cut in proportion to the address numbers.
@@ -128,7 +182,9 @@ In the 2 December 2026 build, 9,911 of 9,947 active rows were drawn (99.6%): 9,8
 - **Street geometry dates from 2016.** Streets added or renamed since then will not match.
 - **Winter ban and snow route data were last updated by the city in December 2021.**
 - **Street sweeping is seasonal.** The city publishes a new dataset each spring; update the `sweeping_zones` ID in `build_data.py` when it does.
-- **Not covered:** meters, loading zones, disabled-permit spaces and rush-hour tow zones. No open city data was found for these.
+- **Parking spots are candidates.** They exclude permit zones and 2019 meters only. A block that is entirely signed no-parking still appears, and the 34 permit-required rows that could not be placed are not excluded.
+- **Meters are a 2019 third-party snapshot** with no rates or hours; see `meters.geojson` above.
+- **Not covered:** most loading zones, disabled-permit spaces, rush-hour tow zones, hydrants and no-parking signs. No open city data was found for these.
 
 This map is a guide. The posted signs are the authority.
 
@@ -142,5 +198,6 @@ This map is a guide. The posted signs are the authority.
 | Snow Route Parking Restrictions | `i6k4-giaj` |
 | Street Sweeping Zones 2026 | `2r7q-emq3` |
 | Ward boundaries (2023–) | `p293-wvbd` |
+| Central Business District boundary | `fe34-kcci` |
 
 Each is at `https://data.cityofchicago.org/d/<ID>`.
