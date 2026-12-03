@@ -136,5 +136,5 @@
     isWinterBanSeason: isWinterBanSeason, isSweepingDay: isSweepingDay
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
-  else root.ParkingSpots = api;
-})(typeof window !== 'undefined' ? window : this);
+  if (root) root.ParkingSpots = api; // also a global, so <script> tags and ES module imports both work
+})(typeof globalThis !== 'undefined' ? globalThis : typeof window !== 'undefined' ? window : this);

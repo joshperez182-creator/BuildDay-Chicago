@@ -504,5 +504,5 @@
   var api = { load: load, geocode: geocode, snap: snap, route: route, plan: plan,
     parseAddress: parseAddress, formatDistance: formatDistance, distanceMeters: distanceMeters };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
-  else root.RoutePlanner = api;
-})(typeof window !== 'undefined' ? window : this);
+  if (root) root.RoutePlanner = api; // also a global, so <script> tags and ES module imports both work
+})(typeof globalThis !== 'undefined' ? globalThis : typeof window !== 'undefined' ? window : this);

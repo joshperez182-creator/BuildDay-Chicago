@@ -4,7 +4,43 @@ A single Python script that pulls open data from the [Chicago Data Portal](https
 
 ## Quick start for front-end developers
 
-You only need the files in `data/`. Nothing here has to be run.
+You only need the files in `data/` and the small JavaScript helpers beside them. Nothing here has to be built or run.
+
+**The short way: one import.** `index.mjs` wraps everything. Data files download themselves the first time they are needed and are cached.
+
+```js
+import { planTrip, nearestSpots, findPermit } from './backend/index.mjs';
+
+const trip = await planTrip('233 S Wacker Dr', '1060 W Addison St');
+if (trip.ok) {
+  trip.spot.name;       // "3600-3650 N Seminary Ave (even side)"
+  trip.drive.distance;  // "7.0 mi"      trip.drive.minutes  // 17
+  trip.drive.steps;     // [{ text: "Head north on S Wacker Dr for 750 ft", ... }, ...]
+  trip.drive.coords;    // [[lat, lng], ...] to draw
+  trip.walk;            // same shape, from the spot to the door
+} else {
+  showMessage(trip.message); // e.g. "Could not find the destination address."
+}
+```
+
+| Function | Returns |
+|---|---|
+| `planTrip(from, to, options?)` | Drive to the spot with the shortest walk to `to`, then walk |
+| `nearestSpots(where, options?)` | Candidate spots near an address or point, closest first |
+| `route(from, to, 'drive' or 'walk')` | One route with turn-by-turn steps, or `null` |
+| `geocode(address)` | `{ lat, lng, street, number }`, or `null` |
+| `findPermit(address)` | The permit zone record for an address, or `null` |
+| `preload()` | Starts the downloads early, so the first search does not wait |
+| `configure({ dataUrl })` | Tells it where the data folder is, if not next to `index.mjs` |
+
+Every function is async. `from`, `to` and `where` take a Chicago street address or `{ lat, lng }`. TypeScript types for all of it are in `index.d.mts`.
+
+- **Plain page, no bundler** (the root `index.html`): use `<script type="module">` and the import above. The data is found automatically next to `index.mjs`.
+- **Vite app** (`web/`): import from `'../../backend/index.mjs'`, copy `backend/data` into `web/public/data`, and call `configure({ dataUrl: '/data/' })` once at start-up.
+
+The first call downloads about 7 MB (street network plus spots) and takes around a second to prepare; after that a trip plans in well under a tenth of a second.
+
+The rest of this section shows the lower-level pieces `index.mjs` is built from, for when you need more control.
 
 **What each permit line means.** Every feature in `data/permit_zones.geojson` has a `kind`:
 
@@ -141,6 +177,7 @@ All coordinates are longitude/latitude (WGS84).
 | `free_streets.geojson` | Streets with free candidate parking, as lines |
 | `metered_streets.geojson` | Metered streets, as lines (June 2019 meter data) |
 | `street_graph.json` | Street network for routing: nodes, edges, one-way flags and address ranges |
+| `../index.mjs`, `../index.d.mts` | Single import for front ends (`planTrip` and friends), with TypeScript types |
 | `../route-planner.js` | Trip planner: geocoding, A* driving and walking routes, turn-by-turn steps |
 | `parking_spots.json` | Block sides with no permit zone or meter on record, as a compact table |
 | `sweeping_schedule.json` | Street sweeping days by ward section, for use with the spots |
@@ -225,6 +262,28 @@ A compact table rather than GeoJSON, to keep 81,916 rows at 3.7 MB. `ParkingSpot
 How a block side gets in: it is an ordinary open street (class 2 to 4, not private, vacated, under construction or multi-level), at least 20 m long, no permit-required row touches it, and no meter pay box or commercial loading zone sits on it. The point is the middle of the block, on its side of the street. The class meanings are read off the data; the city publishes no key for them.
 
 Of 109,645 numbered block sides, 10,968 are not ordinary streets, 10,583 need a permit, 3,427 are metered and 2,751 are too short.
+
+## How the trip planner works
+
+`planTrip(from, to)` runs five steps, all in the browser:
+
+1. **Locate both addresses.** The street name picks out that street's blocks in the network; the house number picks the block whose address range contains it, and its position within the range gives the point along the block.
+2. **Shortlist parking.** Take the 8 candidate spots nearest the destination in a straight line, after dropping any that break a rule for the date (winter overnight ban, street sweeping day, and by default main streets and downtown).
+3. **Rank by real walk.** Compute a walking route from each shortlisted spot to the destination and order them by walking distance. A spot across a river or rail line drops down the list here.
+4. **Drive there.** Compute a driving route from the start to the best spot. If it cannot be reached, try the next one.
+5. **Describe it.** Merge consecutive blocks on the same street into steps and word each turn from the change in direction ("Turn left onto W Belmont Ave for 0.7 mi").
+
+Both kinds of route use A* search over `street_graph.json`. Intersections are nodes and blocks are edges. A* explores outward from the start, always extending the path whose cost so far plus a straight-line estimate of what remains is lowest, so it heads toward the destination instead of searching the whole city.
+
+| | Driving | Walking |
+|---|---|---|
+| Minimises | Travel time | Distance |
+| Cost of a block | Length ÷ speed for its class, plus 4 seconds per block on surface streets | Length |
+| Speeds | Expressway 49 mph, ramp 25, arterial 22, collector 19, local 15 | 3 mph |
+| One-way streets | Obeyed | Ignored |
+| Streets used | Expressways, ramps, arterials, collectors, local, lower level | Arterials, collectors, local, alleys |
+
+A trip starts and ends part-way along a block, so the search is seeded from both ends of the starting block and may finish at either end of the destination block. The speeds are fixed guesses, not measured traffic.
 
 ## How the permit join works
 

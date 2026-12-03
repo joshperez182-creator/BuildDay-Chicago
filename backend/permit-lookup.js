@@ -84,5 +84,5 @@
 
   var api = { find: find, parseAddress: parseAddress };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
-  else root.PermitLookup = api;
-})(typeof window !== 'undefined' ? window : this);
+  if (root) root.PermitLookup = api; // also a global, so <script> tags and ES module imports both work
+})(typeof globalThis !== 'undefined' ? globalThis : typeof window !== 'undefined' ? window : this);
