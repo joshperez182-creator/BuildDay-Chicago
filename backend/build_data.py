@@ -605,7 +605,7 @@ def metered_block_sides(meters: list[dict], exact, loose, sides: list[dict]):
         m = point_at_fraction(c["line"], 0.5)
         mid_grid[(int(m[0] // 0.002), int(m[1] // 0.002))].append((m, c))
 
-    keys, by_address, by_distance, missed = set(), 0, 0, 0
+    keys, by_address, by_distance, missed = {}, 0, 0, 0
     for f in meters:
         p = f["properties"]
         words = (p.get("street") or "").split()
@@ -634,7 +634,11 @@ def metered_block_sides(meters: list[dict], exact, loose, sides: list[dict]):
                 by_distance += 1
             else:
                 missed += 1
-        keys.update(c["key"] for c in hits)
+        for c in hits:
+            info = keys.setdefault(c["key"], {"spaces": 0, "loading_only": True})
+            info["spaces"] += (p.get("spaces") or 0) / len(hits)
+            if p.get("kind") != "loading_zone":
+                info["loading_only"] = False
     return keys, {"by_address": by_address, "by_distance": by_distance, "unplaced": missed}
 
 
@@ -646,6 +650,7 @@ def build_spots(sides, taken, metered_keys, winter, snow, sweeping, downtown):
     streets: dict[str, int] = {}
     sections: dict[str, int] = {}
     rows = []
+    kept = {}  # block side key -> flags, for the street-line layer
     skipped = Counter()
     for c in sides:
         if c["class"] not in SPOT_CLASSES or c["status"] != "N" or c["tiered"]:
@@ -674,6 +679,7 @@ def build_spots(sides, taken, metered_keys, winter, snow, sweeping, downtown):
             # almost all kerb space in the Central Business District is metered or no-parking
             flags |= FLAG_DOWNTOWN
         section = sweep_grid.find(centre)
+        kept[c["key"]] = flags
         low, high = _span(c)
         rows.append([
             round(spot[1], 5), round(spot[0], 5),
@@ -696,7 +702,100 @@ def build_spots(sides, taken, metered_keys, winter, snow, sweeping, downtown):
         "sweep_sections": list(sections),
         "rows": rows,
     }
-    return table, skipped
+    return table, skipped, kept
+
+
+def build_street_lines(sides, kept, metered, downtown):
+    """Line layers for a map: streets with free candidate parking, and metered streets.
+
+    Blocks are merged into one feature per street and set of attributes, so the files
+    stay small. Where both sides of a block qualify the centerline is drawn; where only
+    one side does, the line is shifted to that side.
+    """
+    downtown_grid = PolygonGrid(downtown, lambda f: True)
+    by_segment = defaultdict(dict)
+    for c in sides:
+        by_segment[c["key"][0]][c["key"][1]] = c
+
+    def collect(status_of):
+        groups = defaultdict(lambda: {"lines": [], "blocks": 0, "spaces": 0.0})
+        for seg in by_segment.values():
+            status = {side: status_of(c) for side, c in seg.items()}
+            status = {side: st for side, st in status.items() if st is not None}
+            if not status:
+                continue
+            both = len(status) == 2 and len({st["attrs"] for st in status.values()}) == 1
+            for side, st in status.items():
+                c = seg[side]
+                if both:
+                    if side == "r":
+                        continue  # one centerline stands for both sides
+                    line, sides_label = c["line"], "both"
+                else:
+                    sign = 1.0 if side == "l" else -1.0
+                    line = offset_line(c["line"], sign * SIDE_OFFSET_M)
+                    sides_label = "even" if _is_even(c) else "odd"
+                g = groups[(c["street"], sides_label, c["class"]) + st["attrs"]]
+                g["lines"].append(round_coords(line, 5))
+                g["blocks"] += 2 if both else 1
+                g["spaces"] += sum(x.get("spaces", 0) for x in status.values()) if both else st.get("spaces", 0)
+        return groups
+
+    def free_status(c):
+        if c["key"] not in kept:
+            return None
+        return {"attrs": (kept[c["key"]],)}
+
+    def metered_status(c):
+        info = metered.get(c["key"])
+        if info is None or c["class"] not in SPOT_CLASSES or c["status"] != "N":
+            return None
+        flags = FLAG_DOWNTOWN if downtown_grid.find(point_at_fraction(c["line"], 0.5)) else 0
+        return {"attrs": (flags, info["loading_only"]), "spaces": info["spaces"]}
+
+    def side_text(label):
+        return "both sides" if label == "both" else f"{label} side"
+
+    free = []
+    for (street, sides_label, cls, flags), g in sorted(collect(free_status).items()):
+        confident = cls == "4" and not flags & FLAG_DOWNTOWN
+        free.append({
+            "type": "Feature",
+            "properties": {
+                "kind": "free",
+                "street": street,
+                "sides": sides_label,
+                "street_class": SPOT_CLASSES[cls],
+                "confidence": "higher" if confident else "lower",
+                "winter_overnight_ban": bool(flags & FLAG_WINTER),
+                "snow_route": bool(flags & FLAG_SNOW),
+                "buffer_block": bool(flags & FLAG_BUFFER),
+                "downtown": bool(flags & FLAG_DOWNTOWN),
+                "block_sides": g["blocks"],
+                "label": f"{street} ({side_text(sides_label)}): no permit zone or meter on record",
+            },
+            "geometry": {"type": "MultiLineString", "coordinates": g["lines"]},
+        })
+    paid = []
+    for (street, sides_label, cls, flags, loading_only), g in sorted(collect(metered_status).items()):
+        spaces = int(round(g["spaces"]))
+        paid.append({
+            "type": "Feature",
+            "properties": {
+                "kind": "loading_zone" if loading_only else "metered",
+                "street": street,
+                "sides": sides_label,
+                "street_class": SPOT_CLASSES[cls],
+                "downtown": bool(flags & FLAG_DOWNTOWN),
+                "block_sides": g["blocks"],
+                "spaces": spaces,
+                "as_of": METERS_SNAPSHOT,
+                "label": (f"{street} ({side_text(sides_label)}): commercial loading zone" if loading_only
+                          else f"{street} ({side_text(sides_label)}): metered, about {spaces} spaces (2019)"),
+            },
+            "geometry": {"type": "MultiLineString", "coordinates": g["lines"]},
+        })
+    return free, paid
 
 
 # --------------------------------------------------------------------------
@@ -777,8 +876,15 @@ def main() -> int:
     sides = all_block_sides(loose)
     metered_keys, meter_match = metered_block_sides(meters, exact, loose, sides)
     downtown = simple_layer(fetch_all(DATASETS["downtown"], cache=cache), lambda r: {}, 5)
-    spots, skipped = build_spots(sides, taken, metered_keys, layers["winter_overnight"],
-                                 layers["snow_routes"], layers["street_sweeping"], downtown)
+    spots, skipped, kept = build_spots(sides, taken, metered_keys, layers["winter_overnight"],
+                                       layers["snow_routes"], layers["street_sweeping"], downtown)
+    free_streets, metered_streets = build_street_lines(sides, kept, metered_keys, downtown)
+    write_geojson(out / "free_streets.geojson", free_streets)
+    counts["free_streets"] = len(free_streets)
+    if meters:
+        write_geojson(out / "metered_streets.geojson", metered_streets)
+        counts["metered_streets"] = len(metered_streets)
+    print(f"  street lines: {len(free_streets)} free features, {len(metered_streets)} metered features")
     (out / "parking_spots.json").write_text(json.dumps(spots, separators=(",", ":")))
     schedule = {f["properties"]["ward_section"]: f["properties"]["schedule"]
                 for f in layers["street_sweeping"] if f["properties"].get("ward_section")}

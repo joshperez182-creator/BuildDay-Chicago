@@ -45,6 +45,22 @@ const hit = PermitLookup.find(lookup, '1040 W Monroe St');
 
 It accepts loose input such as `"1040 west monroe street, Chicago, IL"` or `"1040 w monroe"`. `drawn` says whether the block has a line in `permit_zones.geojson`; match on `row_id` to find and zoom to it.
 
+**Draw free and metered streets as lines.** `data/free_streets.geojson` and `data/metered_streets.geojson` hold the same information as the spots and meters, as street lines ready to style:
+
+```js
+const [free, metered] = await Promise.all(['free_streets', 'metered_streets'].map(
+  n => fetch(`backend/data/${n}.geojson`).then(r => r.json())));
+
+L.geoJSON(free, {
+  style: f => ({ color: f.properties.confidence === 'higher' ? '#1f8a4c' : '#9ccfb0', weight: 3 }),
+  onEachFeature: (f, layer) => layer.bindPopup(f.properties.label),
+}).addTo(map);
+L.geoJSON(metered, { style: { color: '#1f6fb5', weight: 4 },
+  onEachFeature: (f, layer) => layer.bindPopup(f.properties.label) }).addTo(map);
+```
+
+`free_streets.geojson` is 7.7 MB, so load it once and consider `L.canvas()` as the renderer.
+
 **Find the nearest place to park.** `data/parking_spots.json` lists 81,916 block sides with no permit zone or meter on record. Include `parking-spots.js` (it adds `window.ParkingSpots`), then:
 
 ```js
@@ -98,10 +114,12 @@ All coordinates are longitude/latitude (WGS84).
 | `snow_routes.geojson` | Streets where parking is banned with 2+ inches of snow |
 | `street_sweeping.geojson` | 2026 sweeping zones with scheduled days per month |
 | `wards.geojson` | Ward boundaries (2023 onward) |
+| `free_streets.geojson` | Streets with free candidate parking, as lines |
+| `metered_streets.geojson` | Metered streets, as lines (June 2019 meter data) |
 | `parking_spots.json` | Block sides with no permit zone or meter on record, as a compact table |
 | `sweeping_schedule.json` | Street sweeping days by ward section, for use with the spots |
 | `../parking-spots.js` | Helper that decodes the spots table and finds the nearest ones |
-| `meters.geojson` | Parking meter pay boxes, June 2019 snapshot. Built only when the source file is in `sources/`; not city open data, see below |
+| `meters.geojson` | Parking meter pay boxes, June 2019 snapshot; not city open data, see below |
 | `unmatched_permit_rows.csv` | Active permit rows that could not be drawn, with the reason |
 | `metadata.json` | Build time, source dataset IDs and dates, feature counts, match rate |
 
@@ -145,6 +163,14 @@ An address matches a record when the house number is between `low` and `high` an
 One point per active pay box (4,638, covering about 36,600 spaces). A pay box serves the metered spaces on its block, so treat a point as "this block side is metered", not as a single space. Properties: `kind` (`"metered"` or `"loading_zone"`), `address`, `street`, `number`, `side`, `spaces`, `label`, `meter_id` and `as_of`.
 
 This layer is not from the city. It is built from `sources/chicago_parking_meters_2019-06-26.geojson`, a copy of the meter operator's public map saved by Steven Vance in June 2019 ([stevevance/Chicago-Parking-Meters](https://github.com/stevevance/Chicago-Parking-Meters)). That repository has no licence, the data is several years old, and it has no rates or hours. Meters have been added and removed since.
+
+### `free_streets.geojson` and `metered_streets.geojson`
+
+The candidate spots and the meters, turned into lines. Blocks are merged into one `MultiLineString` feature per street and set of attributes (3,751 free features covering 81,916 block sides; 896 metered features covering 4,085), so a popup describes a street, not a single block. Where both sides of a block qualify, the street centerline is drawn and `sides` is `"both"`; where only one side does, the line is shifted to that side and `sides` is `"even"` or `"odd"`.
+
+Free street properties: `kind` (`"free"`), `street`, `sides`, `street_class` (`"local"`, `"collector"`, `"arterial"`), `confidence`, `winter_overnight_ban`, `snow_route`, `buffer_block`, `downtown`, `block_sides` and `label`. `confidence` is `"higher"` for local streets outside downtown and `"lower"` otherwise, because unmetered main streets and downtown blocks are often signed no-parking.
+
+Metered street properties: `kind` (`"metered"` or `"loading_zone"`), `street`, `sides`, `street_class`, `downtown`, `block_sides`, `spaces`, `as_of` and `label`. A metered line means at least one pay box sits on that block side; the meters may cover only part of the block, which is common on side streets next to a commercial corridor. A block side can be both metered and in a permit zone.
 
 ### `parking_spots.json`
 
