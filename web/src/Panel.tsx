@@ -1,5 +1,5 @@
 import { useId, useState, type FormEvent } from 'react';
-import type { LoadState } from './App';
+import type { LoadState, TripState } from './App';
 import { IconArrow, IconSearch, KindIcon } from './icons';
 import { blocks, KIND_LABEL, KIND_NOTE } from './lib/copy';
 import { KINDS } from './lib/theme';
@@ -12,6 +12,9 @@ interface Props {
   spots: Spot[];
   hidden: Set<Kind>;
   focusGroup: string | null;
+  trip: TripState;
+  onPlan: (start: string) => void;
+  onClearTrip: () => void;
   onLoad: (venue: Venue) => void;
   onRetry: () => void;
   onToggleKind: (kind: Kind) => void;
@@ -27,7 +30,20 @@ type Search =
 
 const PREVIEW_ROWS = 3;
 
-export function Panel({ venue, state, spots, hidden, focusGroup, onLoad, onRetry, onToggleKind, onSelect }: Props) {
+export function Panel({
+  venue,
+  state,
+  spots,
+  hidden,
+  focusGroup,
+  trip,
+  onPlan,
+  onClearTrip,
+  onLoad,
+  onRetry,
+  onToggleKind,
+  onSelect,
+}: Props) {
   const inputId = useId();
   const [text, setText] = useState('');
   const [search, setSearch] = useState<Search>({ status: 'idle' });
@@ -169,6 +185,8 @@ export function Panel({ venue, state, spots, hidden, focusGroup, onLoad, onRetry
           </section>
         )}
 
+        {state === 'ready' && <TripSection key={venue.name} venue={venue} trip={trip} onPlan={onPlan} onClear={onClearTrip} />}
+
         {state === 'ready' && !best && (
           <p className="notice notice--block">
             No street parking on record within a 10 min walk of {venue.name}. Try a nearby address.
@@ -191,12 +209,111 @@ export function Panel({ venue, state, spots, hidden, focusGroup, onLoad, onRetry
 
         <footer className="panel__footer">
           <p>
-            Streets and permit zones come from the City of Chicago. Metered streets are estimated. Check posted signs
-            before you park. Map © OpenStreetMap, OpenMapTiles and OpenFreeMap.
+            Streets and permit zones come from the City of Chicago. Meter locations are a 2019 snapshot. Check posted
+            signs before you park. Map © OpenStreetMap, OpenMapTiles and OpenFreeMap.
           </p>
         </footer>
       </div>
     </aside>
+  );
+}
+
+interface TripProps {
+  venue: Venue;
+  trip: TripState;
+  onPlan: (start: string) => void;
+  onClear: () => void;
+}
+
+/** Ask where the driver starts, then show the drive to the parking spot and the walk to the door. */
+function TripSection({ venue, trip, onPlan, onClear }: TripProps) {
+  const inputId = useId();
+  const [start, setStart] = useState('');
+
+  const submit = (event: FormEvent) => {
+    event.preventDefault();
+    const text = start.trim();
+    if (text) onPlan(text);
+  };
+
+  return (
+    <section className="trip" aria-label="Directions">
+      <form className="search" onSubmit={submit}>
+        <label className="search__label" htmlFor={inputId}>
+          Where are you driving from?
+        </label>
+        <div className="search__row">
+          <input
+            id={inputId}
+            className="search__input"
+            type="text"
+            name="origin"
+            autoComplete="off"
+            enterKeyHint="go"
+            placeholder="233 S Wacker Dr"
+            value={start}
+            onChange={(e) => setStart(e.target.value)}
+          />
+          <button type="submit" className="button button--primary" disabled={trip.status === 'planning'}>
+            Get directions
+            <IconArrow />
+          </button>
+        </div>
+      </form>
+
+      <p className="visually-hidden" role="status">
+        {trip.status === 'planning' ? 'Planning your trip' : trip.status === 'ready' ? 'Directions ready' : ''}
+      </p>
+
+      {trip.status === 'planning' && (
+        <div className="loading" aria-hidden="true">
+          <p className="loading__text">Planning your trip…</p>
+          <div className="loading__bar" />
+        </div>
+      )}
+
+      {trip.status === 'failed' && (
+        <p className="notice" role="alert">
+          {trip.message}
+        </p>
+      )}
+
+      {trip.status === 'ready' && (
+        <div className="trip__card">
+          <p className="eyebrow">Drive, park, walk</p>
+          <h2 className="trip__title">Park on {trip.trip.spot.name}</h2>
+          <p className="trip__summary">
+            <span className="num">{trip.trip.drive.minutes}</span> min drive ({trip.trip.drive.distance}), then a{' '}
+            <span className="num">{trip.trip.walk.minutes}</span> min walk ({trip.trip.walk.distance}) to {venue.name}.
+          </p>
+          {trip.trip.spot.warnings.length > 0 && (
+            <ul className="trip__warnings">
+              {trip.trip.spot.warnings.map((warning) => (
+                <li key={warning}>{warning}</li>
+              ))}
+            </ul>
+          )}
+          <h3 className="trip__heading">Drive</h3>
+          <ol className="trip__steps">
+            {trip.trip.drive.steps.map((step, i) => (
+              <li key={i}>{step.text}</li>
+            ))}
+          </ol>
+          <h3 className="trip__heading">Walk</h3>
+          <ol className="trip__steps">
+            {trip.trip.walk.steps.map((step, i) => (
+              <li key={i}>{step.text}</li>
+            ))}
+          </ol>
+          <p className="trip__note">
+            Drive time assumes clear roads. The spot has no permit zone or meter on record; check posted signs.
+          </p>
+          <button type="button" className="button button--quiet" onClick={onClear}>
+            Clear route
+          </button>
+        </div>
+      )}
+    </section>
   );
 }
 

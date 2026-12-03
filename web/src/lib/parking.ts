@@ -69,17 +69,43 @@ function sideOf(centre: LngLat[], shifted: LngLat[]): Curb['side'] {
   return dy > 0 ? 'North' : 'South';
 }
 
+/** Building outlines and heights around a point, with the destination's own building marked. */
+export async function loadBuildings(center: LngLat, radius = 800): Promise<Building[]> {
+  const within = `within_circle(the_geom,${center[1]},${center[0]},${radius})`;
+  const buildingRows = await query<BuildingRow>('syp8-uezg', { $where: within, $select: 'the_geom,stories', $limit: '8000' });
+
+  const buildings: Building[] = [];
+  let venue: { index: number; score: number } | null = null;
+  for (const row of buildingRows) {
+    for (const rings of row.the_geom?.coordinates ?? []) {
+      const polygon = rings.map((ring) => ring.map(round));
+      const stories = Number(row.stories);
+      buildings.push({ polygon, height: stories > 0 ? stories * STOREY_M : DEFAULT_HEIGHT_M });
+      // The destination's own building: the footprint containing the point, else the closest one.
+      const score = pointInRing(center, polygon[0]) ? -1 : nearestOnPath(polygon[0], center).dist;
+      if (score < 40 && (!venue || score < venue.score)) venue = { index: buildings.length - 1, score };
+    }
+  }
+  if (venue) {
+    const b = buildings[venue.index];
+    b.venue = true;
+    b.height = Math.max(b.height, VENUE_MIN_HEIGHT_M);
+  }
+
+  return buildings;
+}
+
 export async function loadArea(name: string, center: LngLat, radius = 800): Promise<Area> {
   const within = `within_circle(the_geom,${center[1]},${center[0]},${radius})`;
 
-  const [streets, buildingRows] = await Promise.all([
+  const [streets, buildings] = await Promise.all([
     query<StreetRow>('pr57-gg9e', {
       $where: `${within} AND class in ('2','3','4')`,
       $select:
         'the_geom,objectid,pre_dir,street_nam,street_typ,class,l_f_add,l_t_add,r_f_add,r_t_add,l_parity,r_parity',
       $limit: '5000',
     }),
-    query<BuildingRow>('syp8-uezg', { $where: within, $select: 'the_geom,stories', $limit: '8000' }),
+    loadBuildings(center, radius),
   ]);
 
   const names = [...new Set(streets.map((s) => s.street_nam).filter(Boolean))] as string[];
@@ -138,24 +164,6 @@ export async function loadArea(name: string, center: LngLat, radius = 800): Prom
         zone: permit?.zone,
       });
     }
-  }
-
-  const buildings: Building[] = [];
-  let venue: { index: number; score: number } | null = null;
-  for (const row of buildingRows) {
-    for (const rings of row.the_geom?.coordinates ?? []) {
-      const polygon = rings.map((ring) => ring.map(round));
-      const stories = Number(row.stories);
-      buildings.push({ polygon, height: stories > 0 ? stories * STOREY_M : DEFAULT_HEIGHT_M });
-      // The destination's own building: the footprint containing the point, else the closest one.
-      const score = pointInRing(center, polygon[0]) ? -1 : nearestOnPath(polygon[0], center).dist;
-      if (score < 40 && (!venue || score < venue.score)) venue = { index: buildings.length - 1, score };
-    }
-  }
-  if (venue) {
-    const b = buildings[venue.index];
-    b.venue = true;
-    b.height = Math.max(b.height, VENUE_MIN_HEIGHT_M);
   }
 
   return { name, center, radius, curbs, buildings };

@@ -5,6 +5,7 @@ import workerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?worker&url';
 import { MapboxOverlay } from '@deck.gl/mapbox';
 import { ArcLayer, IconLayer, PathLayer, PolygonLayer } from '@deck.gl/layers';
 import { PathStyleExtension } from '@deck.gl/extensions';
+import { toPath, type TripFound } from './lib/backend';
 import { circle, metresForWalk } from './lib/geo';
 import { badgeIcon, badgeOpacity, badgeSize, toBadges, type Badge } from './lib/badges';
 import { mapStyle } from './lib/mapStyle';
@@ -18,6 +19,8 @@ interface Props {
   hidden: Set<Kind>;
   /** The block face the list is pointing at; drawn brighter with an arc to the door. */
   focus: Spot | null;
+  /** A planned trip: the drive to the parking spot and the walk from it. */
+  trip: TripFound | null;
   onSelect: (group: string) => void;
 }
 
@@ -25,6 +28,7 @@ setWorkerUrl(workerUrl);
 
 const VIEW = { zoom: 15.6, pitch: 56, bearing: -18 };
 const dash = new PathStyleExtension({ dash: true });
+const walkDash = { extensions: [dash], getDashArray: [2, 2] as [number, number], dashJustified: true };
 
 const reducedMotion = () => window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
@@ -41,12 +45,13 @@ function pill(className: string) {
   return el;
 }
 
-export function MapView({ area, hidden, focus, onSelect }: Props) {
+export function MapView({ area, hidden, focus, trip, onSelect }: Props) {
   const container = useRef<HTMLDivElement>(null);
   const map = useRef<MapLibreMap | null>(null);
   const overlay = useRef<MapboxOverlay | null>(null);
   const venueMarker = useRef<Marker | null>(null);
   const focusMarker = useRef<Marker | null>(null);
+  const parkMarker = useRef<Marker | null>(null);
   const onSelectRef = useRef(onSelect);
   onSelectRef.current = onSelect;
 
@@ -57,7 +62,8 @@ export function MapView({ area, hidden, focus, onSelect }: Props) {
       center: [-87.658, 41.9694],
       ...VIEW,
       maxPitch: 70,
-      minZoom: 12,
+      // Low enough to take in a cross-town drive.
+      minZoom: 10.5,
       // Credits live in the panel footer instead of a badge on the map.
       attributionControl: false,
     });
@@ -80,6 +86,7 @@ export function MapView({ area, hidden, focus, onSelect }: Props) {
     overlay.current = deck;
     venueMarker.current = new Marker({ element: pill('map-pin map-pin--venue'), anchor: 'bottom', offset: [0, -44] });
     focusMarker.current = new Marker({ element: pill('map-pin'), anchor: 'bottom', offset: [0, -10] });
+    parkMarker.current = new Marker({ element: pill('map-pin'), anchor: 'bottom', offset: [0, -10] });
     return () => {
       m.remove();
       map.current = null;
@@ -119,6 +126,34 @@ export function MapView({ area, hidden, focus, onSelect }: Props) {
       duration: reducedMotion() ? 0 : 900,
     });
   }, [focus, area]);
+
+  const route = useMemo(
+    () => (trip ? { drive: [{ path: toPath(trip.drive.coords) }], walk: [{ path: toPath(trip.walk.coords) }] } : null),
+    [trip],
+  );
+
+  // Mark where to park and bring the whole trip into view.
+  useEffect(() => {
+    const m = map.current;
+    const marker = parkMarker.current;
+    if (!m || !marker) return;
+    if (!trip || !route) {
+      marker.remove();
+      return;
+    }
+    marker.getElement().textContent = 'Park here';
+    marker.setLngLat([trip.spot.lng, trip.spot.lat]).addTo(m);
+    const points = [...route.drive[0].path, ...route.walk[0].path];
+    const bounds = points.reduce((box, p) => box.extend(p), new LngLatBounds(points[0], points[0]));
+    const pad = viewPadding();
+    m.fitBounds(bounds, {
+      padding: { left: pad.left + 80, right: 80, top: 100, bottom: pad.bottom + 80 },
+      maxZoom: 16.3,
+      pitch: 30,
+      bearing: 0,
+      duration: reducedMotion() ? 0 : 1200,
+    });
+  }, [trip, route]);
 
   const rings = useMemo(
     () => (area ? [5, 10].map((min) => ({ min, path: circle(area.center, metresForWalk(min)) })) : []),
@@ -214,6 +249,25 @@ export function MapView({ area, hidden, focus, onSelect }: Props) {
             parameters: { depthCompare: 'always' },
           }),
       ),
+      new PathLayer<{ path: LngLat[] }>({
+        id: 'trip-drive',
+        data: route?.drive ?? [],
+        getPath: (d) => d.path,
+        getColor: [...palette.white, 240],
+        getWidth: 5,
+        widthUnits: 'pixels',
+        capRounded: true,
+        jointRounded: true,
+      }),
+      new PathLayer<{ path: LngLat[] }>({
+        id: 'trip-walk',
+        data: route?.walk ?? [],
+        getPath: (d) => d.path,
+        getColor: [...palette.magenta, 255],
+        getWidth: 4,
+        widthUnits: 'pixels',
+        ...walkDash,
+      }),
       new ArcLayer<Spot>({
         id: 'walk-arc',
         data: focus ? [focus] : [],
@@ -226,7 +280,7 @@ export function MapView({ area, hidden, focus, onSelect }: Props) {
       }),
     ];
     overlay.current.setProps({ layers });
-  }, [area, hidden, focus, rings, badges]);
+  }, [area, hidden, focus, rings, badges, route]);
 
   const recenter = () => {
     if (!area) return;

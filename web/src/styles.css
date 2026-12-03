@@ -741,3 +741,72 @@ button {
     border-color: CanvasText;
   }
 }
+
+/* ---------- Trip: drive, park, walk ---------- */
+
+.trip {
+  display: grid;
+  gap: var(--space-sm);
+}
+
+.trip__card {
+  display: grid;
+  justify-items: start;
+  gap: var(--space-xs);
+  padding: 20px;
+  border-radius: var(--radius-md);
+  background: var(--color-bg-subtle);
+}
+
+.trip__title {
+  font-size: 1.25rem;
+  font-weight: 540;
+  line-height: 1.25;
+  text-wrap: balance;
+}
+
+.trip__summary {
+  text-wrap: pretty;
+}
+
+.trip__heading {
+  margin-block-start: var(--space-xs);
+  font-size: 0.875rem;
+  font-weight: 540;
+}
+
+.trip__steps,
+.trip__warnings {
+  display: grid;
+  gap: var(--space-xxs);
+  margin: 0;
+  padding-inline-start: 1.4em;
+  font-size: 0.9375rem;
+}
+
+.trip__steps {
+  list-style: decimal;
+}
+
+.trip__warnings {
+  list-style: disc;
+}
+
+.trip__steps li,
+.trip__warnings li {
+  text-wrap: pretty;
+}
+
+.trip__note {
+  font-size: 0.875rem;
+  text-wrap: pretty;
+}
+
+.trip .button--quiet {
+  margin-inline-start: 0;
+}
+
+.button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}

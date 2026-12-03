@@ -1,3 +1,6 @@
 node_modules
 dist
 .DS_Store
+# copied from backend/data by scripts/sync-data.mjs
+public/data/*
+!public/data/aragon.json

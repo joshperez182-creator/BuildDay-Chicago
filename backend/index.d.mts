@@ -113,6 +113,29 @@ export interface PermitRecord {
   row_id: string;
 }
 
+/** One side of one block, classified. `path` is [lng, lat] points, ready for MapLibre or deck.gl. */
+export interface Curb {
+  id: string;
+  /** "metered" means a pay box is on record for the block (2019 data). */
+  kind: 'free' | 'metered' | 'permit';
+  /** Upper case, e.g. "W WILSON AVE". */
+  street: string;
+  low: number;
+  high: number;
+  /** Which side of the street this is. */
+  face: 'North' | 'South' | 'East' | 'West';
+  path: [number, number][];
+  /** Permit zone number, on permit curbs. */
+  zone?: string;
+  /** Free, but residents may hold the neighbouring zone's permit. */
+  buffer?: true;
+  winter_overnight_ban?: true;
+  snow_route?: true;
+  /** Straight-line metres from the search point to the nearest part of the block. */
+  meters: number;
+}
+
+export function curbsNear(where: string | LatLng, radius?: number): Promise<Curb[]>;
 export function configure(options: { dataUrl?: string; fetchJson?: (url: string) => Promise<unknown> }): void;
 export function preload(): Promise<void>;
 export function planTrip(from: string | LatLng, to: string | LatLng, options?: TripOptions): Promise<Trip>;

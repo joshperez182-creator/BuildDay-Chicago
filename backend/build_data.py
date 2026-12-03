@@ -331,13 +331,14 @@ def match_permit_row(row: dict, exact, loose, used: list | None = None):
 
 
 def build_permit_layer(permit_rows: list[dict], exact, loose):
-    """Returns (features, unmatched, lookup, taken).
+    """Returns (features, unmatched, lookup, taken, zones).
 
     `taken` maps a block side's key to "permit_required" or "buffer" for every block
     side a permit row touches, so the parking spots layer can leave those out.
     """
     features, unmatched, lookup = [], [], defaultdict(list)
     taken: dict = {}
+    zones: dict = {}  # block side key -> permit zone number
     for row in permit_rows:
         if (row.get("status") or "").upper() != "ACTIVE":
             continue
@@ -358,6 +359,7 @@ def build_permit_layer(permit_rows: list[dict], exact, loose):
         for c in used:
             if not is_buffer or c["key"] not in taken:
                 taken[c["key"]] = "buffer" if is_buffer else "permit_required"
+                zones[c["key"]] = zone
         # "permit_required": a zone permit is needed to park here during enforcement hours.
         # "buffer": anyone may park here; residents of the block may buy the zone's permit.
         kind = "buffer" if is_buffer else "permit_required"
@@ -394,7 +396,7 @@ def build_permit_layer(permit_rows: list[dict], exact, loose):
         })
     for street in lookup:
         lookup[street].sort(key=lambda r: (r["low"] or 0, r["side"]))
-    return features, unmatched, dict(sorted(lookup.items())), taken
+    return features, unmatched, dict(sorted(lookup.items())), taken, zones
 
 
 # --------------------------------------------------------------------------
@@ -886,6 +888,73 @@ def build_graph(centerlines: list[dict]) -> dict:
 
 
 # --------------------------------------------------------------------------
+# Curb tiles: every classified block side, cut into small area files
+# --------------------------------------------------------------------------
+
+CURB_TILE_DEG = 0.02  # tile size in degrees: about 2.2 km north-south, 1.7 km east-west
+
+
+def build_curb_tiles(sides, taken, zones, kept, metered):
+    """Block sides as free / metered / permit, grouped into tiles a map can load by area.
+
+    free     in the parking spots table, on a local street outside downtown
+    metered  has a pay box on record (2019 data) and no permit requirement
+    permit   a residential permit is required
+    Unmetered main streets and downtown blocks are left out: the data cannot tell whether
+    parking is allowed there.
+    """
+    tiles = defaultdict(list)
+    counts = Counter()
+    for c in sides:
+        if c["class"] not in SPOT_CLASSES or c["status"] != "N" or c["tiered"]:
+            continue
+        key = c["key"]
+        flags = kept.get(key)
+        if taken.get(key) == "permit_required":
+            kind = "permit"
+        elif key in metered and not metered[key]["loading_only"]:
+            kind = "metered"
+        elif flags is not None and c["class"] == "4" and not flags & FLAG_DOWNTOWN:
+            kind = "free"
+        else:
+            continue
+        sign = 1.0 if c["side"] == "l" else -1.0
+        path = offset_line(simplify_line(c["line"]), sign * SIDE_OFFSET_M)
+        centre, mid = point_at_fraction(c["line"], 0.5), point_at_fraction(path, 0.5)
+        dx = (mid[0] - centre[0]) * _m_per_deg_lon(centre[1])
+        dy = (mid[1] - centre[1]) * M_PER_DEG_LAT
+        face = ("East" if dx > 0 else "West") if abs(dx) > abs(dy) else ("North" if dy > 0 else "South")
+        low, high = _span(c)
+        curb = {"id": f"{key[0]}{key[1].upper()}", "kind": kind, "street": c["street"],
+                "low": low, "high": high, "face": face, "path": round_coords(path)}
+        if kind == "permit":
+            curb["zone"] = zones.get(key, "")
+        if kind == "free":
+            if flags & FLAG_BUFFER:
+                curb["buffer"] = True
+            if flags & FLAG_WINTER:
+                curb["winter_overnight_ban"] = True
+            if flags & FLAG_SNOW:
+                curb["snow_route"] = True
+        tiles[(int(mid[0] // CURB_TILE_DEG), int(mid[1] // CURB_TILE_DEG))].append(curb)
+        counts[kind] += 1
+    return tiles, counts
+
+
+def write_curb_tiles(folder: Path, tiles) -> None:
+    folder.mkdir(parents=True, exist_ok=True)
+    for old in folder.glob("*.json"):
+        old.unlink()
+    for (tx, ty), curbs in tiles.items():
+        (folder / f"{tx}_{ty}.json").write_text(json.dumps(curbs, separators=(",", ":")))
+    index = {"tile_degrees": CURB_TILE_DEG,
+             "about": "Tile x_y.json holds block sides whose midpoint has floor(lng / tile_degrees) = x "
+                      "and floor(lat / tile_degrees) = y.",
+             "tiles": sorted(f"{tx}_{ty}" for tx, ty in tiles)}
+    (folder / "index.json").write_text(json.dumps(index, separators=(",", ":")))
+
+
+# --------------------------------------------------------------------------
 # Main
 # --------------------------------------------------------------------------
 
@@ -916,7 +985,7 @@ def main() -> int:
 
     print("Joining permit zones to streets...")
     exact, loose = build_centerline_index(centerlines)
-    features, unmatched, lookup, taken = build_permit_layer(permits, exact, loose)
+    features, unmatched, lookup, taken, zones = build_permit_layer(permits, exact, loose)
     active = len(features) + len(unmatched)
     rate = len(features) / active if active else 0
     print(f"  {len(features)} of {active} active rows drawn ({rate:.1%}); {len(unmatched)} unmatched")
@@ -981,6 +1050,12 @@ def main() -> int:
     for why, n in skipped.most_common():
         print(f"    {n:6d}  left out: {why}")
     print(f"  meters placed: {meter_match}")
+
+    tiles, tile_counts = build_curb_tiles(sides, taken, zones, kept, metered_keys)
+    write_curb_tiles(out / "curbs", tiles)
+    counts["curb_tiles"] = len(tiles)
+    counts["curbs"] = dict(tile_counts)
+    print(f"Curb tiles: {len(tiles)} files, {dict(tile_counts)}")
 
     graph = build_graph(centerlines)
     (out / "street_graph.json").write_text(json.dumps(graph, separators=(",", ":")))
