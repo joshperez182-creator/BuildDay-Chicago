@@ -1,0 +1,86 @@
+row_id,zone,street_direction,street_name,street_type,address_range_low,address_range_high,odd_even,reason
+10574,1721,S,KNOX,AVE,5601,5689,O,no street segment with that address range and side
+3973,350,N,LA SALLE,ST,800,852,E,no street segment with that address range and side
+7630,19,S,AUSTIN,BLVD,1201,1209,O,no street segment with that address range and side
+8335,1749,W,60TH,ST,6767,6799,O,no street segment with that address range and side
+9941,1945,N,STATE,ST,0,0,E,no street segment with that address range and side
+1050,74,N,DEARBORN,PKWY,1400,1454,E,no street segment with that address range and side
+9793,726,W,46TH,ST,115,141,O,no street segment with that address range and side
+10446,2000,S,SPRINGFIELD,AVE,6964,6998,E,no street segment with that address range and side
+9756,5,S,LOOMIS,BLVD,600,606,E,no street segment with that address range and side
+129,795,W,43RD,ST,2701,2759,O,no street segment with that address range and side
+4185,990,S,CALIFORNIA,AVE,1307,1399,O,no street segment with that address range and side
+13841,1518,S,HAMLIN,AVE,5479,5497,O,no street segment with that address range and side
+4914,74,N,DEARBORN,PKWY,1201,1259,O,no street segment with that address range and side
+2426,141,N,MILWAUKEE,AVE,3001,3009,O,no street segment with that address range and side
+8342,22,W,BALMORAL,AVE,7071,7099,O,no street segment with that address range and side
+9403,281,W,BERWYN,AVE,3001,3051,O,no street segment with that address range and side
+10301,1979,N,STATE,ST,0,0,E,no street segment with that address range and side
+981,1621,W,43RD,ST,3000,3058,E,no street segment with that address range and side
+4422,142,W,CONCORD,PL,201,245,O,no street segment with that address range and side
+1329,1375,W,23RD,ST,2931,2959,O,no street segment with that address range and side
+1048,74,N,DEARBORN,PKWY,1200,1260,E,no street segment with that address range and side
+1049,74,N,DEARBORN,PKWY,1300,1366,E,no street segment with that address range and side
+14818,2510,S,DREXEL,AVE,3995,4005,O,no street segment with that address range and side
+7906,201,N,LA SALLE,ST,431,529,O,no street segment with that address range and side
+3221,383,N,MARINE,DR,3451,3477,O,no street segment with that address range and side
+8301,22,W,BALMORAL,AVE,7070,7098,E,no street segment with that address range and side
+9402,281,W,BERWYN,AVE,3000,3050,E,no street segment with that address range and side
+7481,221,N,HARDING,AVE,5600,5698,E,no street segment with that address range and side
+10458,1997,W,72ND,ST,3867,3899,O,no street segment with that address range and side
+9681,1922,S,SPRINGFIELD,AVE,5475,5499,O,no street segment with that address range and side
+3954,74,W,NORTH,AVE,2,58,E,no street segment with that address range and side
+13232,2355,N,SACRAMENTO,AVE,854,890,E,no street segment with that address range and side
+7484,221,N,HARDING,AVE,5701,5799,O,no street segment with that address range and side
+12248,2192,S,OLD HARLEM,AVE,6435,6453,O,street name not found
+7485,221,N,HARDING,AVE,5900,5998,E,no street segment with that address range and side
+8269,1702,W,58TH,ST,6381,6391,O,no street segment with that address range and side
+9483,1677,S,CALUMET,PKWY,1801,1829,O,no street segment with that address range and side
+12412,2225,W,43RD,ST,2901,2921,O,no street segment with that address range and side
+7483,221,N,HARDING,AVE,5700,5798,E,no street segment with that address range and side
+8145,568,W,24TH,ST,2800,2856,E,no street segment with that address range and side
+4439,74,N,DEARBORN,PKWY,1301,1365,O,no street segment with that address range and side
+9801,726,W,46TH,ST,116,142,E,no street segment with that address range and side
+3981,201,N,LA SALLE,ST,430,528,E,no street segment with that address range and side
+4324,74,N,LA SALLE,ST,1142,1298,E,no street segment with that address range and side
+3880,74,N,STATE,PKWY,1142,1198,E,no street segment with that address range and side
+14104,2438,W,115TH,ST,11500,11500,E,no street segment with that address range and side
+4504,350,N,LA SALLE,ST,801,851,O,no street segment with that address range and side
+11721,1591,W,37TH,PL,3,23,O,no street segment with that address range and side
+7123,102,W,ARMITAGE,AVE,2467,2467,O,no street segment with that address range and side
+4673,373,N,LA SALLE,ST,701,799,O,no street segment with that address range and side
+980,795,W,43RD,ST,2700,2788,E,no street segment with that address range and side
+4237,429,W,69TH,ST,2631,2699,O,no street segment with that address range and side
+1375,142,W,CONCORD,PL,200,246,E,no street segment with that address range and side
+7945,74,N,LA SALLE,ST,1141,1299,O,no street segment with that address range and side
+9981,1944,N,STATE,PKWY,0,0,E,no street segment with that address range and side
+1645,364,N,LA SALLE,ST,1032,1038,E,no street segment with that address range and side
+4672,373,N,LA SALLE,ST,700,798,E,no street segment with that address range and side
+9841,147,N,STATE,ST,0,0,E,no street segment with that address range and side
+10451,1997,W,72ND,ST,3864,3898,E,no street segment with that address range and side
+9682,1922,S,SPRINGFIELD,AVE,5474,5498,E,no street segment with that address range and side
+3995,70,W,50TH,ST,4228,4230,E,no street segment with that address range and side
+10563,1721,S,KNOX,AVE,5401,5499,O,no street segment with that address range and side
+3492,1375,W,23RD,ST,2930,2958,E,no street segment with that address range and side
+4235,429,W,69TH,ST,2600,2698,E,no street segment with that address range and side
+9102,1879,N,STATE,ST,0,0,E,no street segment with that address range and side
+131,1621,W,43RD,ST,3001,3059,O,no street segment with that address range and side
+2770,395,S,TROY,ST,1700,1760,E,no street segment with that address range and side
+9101,1859,N,STATE,ST,0,0,E,no street segment with that address range and side
+14103,2438,W,115TH,ST,11438,11438,E,no street segment with that address range and side
+13582,281,W,THORNDALE,AVE,3101,3199,O,no street segment with that address range and side
+4915,74,N,DEARBORN,PKWY,1401,1453,O,no street segment with that address range and side
+7461,382,S,KOMENSKY,AVE,4016,4046,E,no street segment with that address range and side
+7976,1726,W,58TH,ST,4569,4599,O,no street segment with that address range and side
+5559,395,S,TROY,ST,1701,1759,O,no street segment with that address range and side
+10075,1844,W,54TH,PL,3632,3656,E,no street segment with that address range and side
+12605,2230,W,43RD,ST,2901,2915,O,no street segment with that address range and side
+13684,2400,N,CENTRAL PARK,AVE,422,440,E,no street segment with that address range and side
+12790,2304,W,50TH,PL,2358,2398,E,no street segment with that address range and side
+13581,281,W,THORNDALE,AVE,3100,3198,E,no street segment with that address range and side
+10445,1996,W,64TH,ST,4867,4899,O,no street segment with that address range and side
+11070,1778,S,LARAMIE,AVE,5398,5398,E,no street segment with that address range and side
+7813,364,N,LA SALLE,ST,853,899,O,no street segment with that address range and side
+476,36,W,50TH,ST,4229,4229,O,no street segment with that address range and side
+3955,74,W,NORTH,AVE,1,59,O,no street segment with that address range and side
+3960,358,N,LA SALLE,ST,1001,1099,O,no street segment with that address range and side

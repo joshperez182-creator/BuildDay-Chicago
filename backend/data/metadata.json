@@ -1,0 +1,44 @@
+{
+  "generated_at": "2026-12-03T01:09:47+00:00",
+  "source": "https://data.cityofchicago.org",
+  "datasets": {
+    "permit_zones": {
+      "id": "u9xt-hiju",
+      "source_updated": "2026-11-26"
+    },
+    "centerlines": {
+      "id": "pr57-gg9e",
+      "source_updated": "2021-06-11"
+    },
+    "winter_overnight": {
+      "id": "mcad-r2g5",
+      "source_updated": "2021-12-06"
+    },
+    "snow_routes": {
+      "id": "i6k4-giaj",
+      "source_updated": "2021-12-06"
+    },
+    "sweeping_zones": {
+      "id": "2r7q-emq3",
+      "source_updated": "2026-06-08"
+    },
+    "wards": {
+      "id": "p293-wvbd",
+      "source_updated": "2022-06-15"
+    }
+  },
+  "feature_counts": {
+    "permit_zones": 9862,
+    "winter_overnight": 20,
+    "snow_routes": 144,
+    "street_sweeping": 838,
+    "wards": 50
+  },
+  "permit_join": {
+    "active_rows": 9947,
+    "drawn": 9862,
+    "unmatched": 85,
+    "match_rate": 0.9915,
+    "side_offset_m": 6.0
+  }
+}
