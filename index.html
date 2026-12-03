@@ -1,0 +1,481 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Free Parking Navigator - Chicago</title>
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
+<style>
+  :root {
+    --ink: #14213d; --ink-soft: #4a5672; --line: #dfe3ec; --bg: #f6f7fa;
+    --free: #1f8a4c; --free-soft: #e3f4ea; --route: #2563eb; --direct: #9aa3b5;
+    --warn: #b45309; --warn-soft: #fef3c7; --err: #b91c1c; --err-soft: #fee2e2;
+  }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; margin: 0; }
+  body { font: 15px/1.45 -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; color: var(--ink); background: var(--bg); display: flex; }
+  #panel { width: 380px; max-width: 100%; height: 100%; overflow-y: auto; background: #fff; border-right: 1px solid var(--line); padding: 20px; flex-shrink: 0; }
+  #map { flex: 1; height: 100%; min-height: 320px; }
+  h1 { font-size: 20px; margin: 0 0 2px; letter-spacing: -0.01em; }
+  .sub { color: var(--ink-soft); font-size: 13px; margin: 0 0 18px; }
+  label { display: block; font-size: 12px; font-weight: 600; text-transform: uppercase; letter-spacing: .05em; color: var(--ink-soft); margin: 12px 0 4px; }
+  .row { display: flex; gap: 6px; }
+  input[type=text], select { width: 100%; padding: 9px 10px; border: 1px solid var(--line); border-radius: 8px; font: inherit; color: inherit; background: #fff; }
+  input[type=text]:focus, select:focus { outline: 2px solid var(--route); outline-offset: -1px; }
+  button { font: inherit; cursor: pointer; border-radius: 8px; border: 1px solid var(--line); background: #fff; color: var(--ink); padding: 8px 10px; white-space: nowrap; }
+  button:hover { background: var(--bg); }
+  button.active { background: var(--ink); color: #fff; border-color: var(--ink); }
+  button.primary { width: 100%; margin-top: 16px; padding: 12px; background: var(--free); border-color: var(--free); color: #fff; font-weight: 600; font-size: 16px; }
+  button.primary:hover { filter: brightness(1.07); }
+  button.primary:disabled { opacity: .6; cursor: wait; }
+  .two { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+  .msg { margin-top: 14px; padding: 10px 12px; border-radius: 8px; font-size: 14px; }
+  .msg.info { background: #eef2ff; color: #1e3a8a; }
+  .msg.warn { background: var(--warn-soft); color: var(--warn); }
+  .msg.err  { background: var(--err-soft); color: var(--err); }
+  .card { margin-top: 16px; border: 1px solid var(--line); border-radius: 10px; padding: 14px; }
+  .card.best { border-color: var(--free); background: var(--free-soft); }
+  .card h2 { font-size: 15px; margin: 0 0 6px; }
+  .stats { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin: 10px 0; }
+  .stat { background: #fff; border-radius: 8px; padding: 8px 10px; border: 1px solid var(--line); }
+  .stat b { display: block; font-size: 17px; }
+  .stat span { font-size: 12px; color: var(--ink-soft); }
+  .tag { display: inline-block; font-size: 11px; font-weight: 600; padding: 2px 7px; border-radius: 99px; background: var(--free); color: #fff; margin-left: 6px; vertical-align: middle; }
+  .tag.sample { background: var(--warn); }
+  ol.steps { margin: 8px 0 0; padding-left: 20px; font-size: 14px; }
+  ol.steps li { margin-bottom: 4px; }
+  ol.steps small { color: var(--ink-soft); }
+  ul.alts { list-style: none; margin: 6px 0 0; padding: 0; }
+  ul.alts li { display: flex; justify-content: space-between; gap: 8px; padding: 8px 0; border-top: 1px solid var(--line); font-size: 14px; cursor: pointer; }
+  ul.alts li:hover { color: var(--route); }
+  ul.alts small { color: var(--ink-soft); white-space: nowrap; }
+  a.ext { display: inline-block; margin-top: 8px; color: var(--route); font-weight: 600; text-decoration: none; }
+  a.ext:hover { text-decoration: underline; }
+  .legend { margin-top: 18px; font-size: 12px; color: var(--ink-soft); }
+  .legend i { display: inline-block; width: 18px; height: 4px; vertical-align: middle; margin-right: 5px; border-radius: 2px; }
+  .legend span { margin-right: 10px; white-space: nowrap; }
+  .pin { width: 26px; height: 26px; border-radius: 50% 50% 50% 0; transform: rotate(-45deg); border: 2px solid #fff; box-shadow: 0 1px 4px rgba(0,0,0,.4); display: flex; align-items: center; justify-content: center; }
+  .pin b { transform: rotate(45deg); color: #fff; font: 700 12px/1 sans-serif; }
+  details { margin-top: 10px; } summary { cursor: pointer; font-weight: 600; font-size: 14px; }
+  @media (max-width: 760px) { body { flex-direction: column; } #panel { width: 100%; height: auto; border-right: 0; border-bottom: 1px solid var(--line); } #map { height: 60vh; flex: none; } }
+</style>
+</head>
+<body>
+
+<div id="panel">
+  <h1>Free Parking Navigator</h1>
+  <p class="sub">Chicago &middot; route from A to B with free parking</p>
+
+  <label for="inA">Point A (start)</label>
+  <div class="row">
+    <input id="inA" type="text" placeholder="Address, or click Pick and tap the map">
+    <button id="pickA" title="Pick point A on the map">Pick</button>
+    <button id="locA" title="Use my current location">&#9737;</button>
+  </div>
+
+  <label for="inB">Point B (destination)</label>
+  <div class="row">
+    <input id="inB" type="text" placeholder="Address, or click Pick and tap the map">
+    <button id="pickB" title="Pick point B on the map">Pick</button>
+  </div>
+
+  <div class="two">
+    <div>
+      <label for="maxWalk">Max walk to B</label>
+      <select id="maxWalk">
+        <option value="200">1/8 mile</option>
+        <option value="400" selected>1/4 mile</option>
+        <option value="800">1/2 mile</option>
+        <option value="1600">1 mile</option>
+      </select>
+    </div>
+    <div>
+      <label for="corridor">Along-route range</label>
+      <select id="corridor">
+        <option value="150">500 ft</option>
+        <option value="300" selected>1,000 ft</option>
+        <option value="600">2,000 ft</option>
+      </select>
+    </div>
+  </div>
+
+  <label for="source">Free parking data</label>
+  <select id="source">
+    <option value="osm" selected>OpenStreetMap (live, tagged fee = no)</option>
+    <option value="sample">Our list (placeholder sample data)</option>
+  </select>
+
+  <button id="go" class="primary">Find free parking &amp; route</button>
+
+  <div id="status"></div>
+  <div id="results"></div>
+
+  <div class="legend">
+    <span><i style="background:var(--route)"></i>Drive to parking</span>
+    <span><i style="background:var(--free)"></i>Walk to B</span>
+    <span><i style="background:var(--direct)"></i>Direct A to B</span>
+  </div>
+</div>
+
+<div id="map"></div>
+
+<!-- =====================================================================
+     PARKNAV CORE - no DOM or map code in here, so this block can be lifted
+     straight into the real app (or a separate parknav.js file).
+     ===================================================================== -->
+<script id="parknav-core">
+const ParkNav = (() => {
+
+  const CONFIG = {
+    // Chicago bounding box (west, south, east, north) - used to bias address search.
+    chicagoBox: [-87.9401, 41.6445, -87.5240, 42.0230],
+    geocodeUrl: 'https://nominatim.openstreetmap.org/search',
+    routeUrl:   'https://router.project-osrm.org/route/v1/driving',
+    overpassUrl:'https://overpass-api.de/api/interpreter',
+    walkDetour: 1.3,   // straight-line distance x 1.3 approximates walking on a street grid
+    walkSpeed:  80     // metres per minute (about 3 mph)
+  };
+
+  // ---- REPLACE THIS with the app's own free-parking list / database call. ----
+  // These are PLACEHOLDERS so the routing logic can be tested. They are not
+  // verified free parking locations.
+  const SAMPLE_PARKING = [
+    { id: 's1', name: 'Sample lot 1 (placeholder)', lat: 41.9214, lng: -87.6513, note: 'Replace with real data' },
+    { id: 's2', name: 'Sample lot 2 (placeholder)', lat: 41.8986, lng: -87.6290, note: 'Replace with real data' },
+    { id: 's3', name: 'Sample lot 3 (placeholder)', lat: 41.8827, lng: -87.6470, note: 'Replace with real data' },
+    { id: 's4', name: 'Sample lot 4 (placeholder)', lat: 41.8675, lng: -87.6260, note: 'Replace with real data' },
+    { id: 's5', name: 'Sample lot 5 (placeholder)', lat: 41.9484, lng: -87.6553, note: 'Replace with real data' },
+    { id: 's6', name: 'Sample lot 6 (placeholder)', lat: 41.9100, lng: -87.6776, note: 'Replace with real data' },
+    { id: 's7', name: 'Sample lot 7 (placeholder)', lat: 41.8570, lng: -87.6610, note: 'Replace with real data' },
+    { id: 's8', name: 'Sample lot 8 (placeholder)', lat: 41.7943, lng: -87.5907, note: 'Replace with real data' }
+  ];
+
+  // ------------------------------ geometry ------------------------------
+  const R = 6371000, rad = d => d * Math.PI / 180;
+
+  function haversine(a, b) {
+    const dLat = rad(b.lat - a.lat), dLng = rad(b.lng - a.lng);
+    const h = Math.sin(dLat / 2) ** 2 + Math.cos(rad(a.lat)) * Math.cos(rad(b.lat)) * Math.sin(dLng / 2) ** 2;
+    return 2 * R * Math.asin(Math.sqrt(h));
+  }
+
+  // Shortest distance in metres from point p to a polyline [[lng,lat], ...].
+  function distToPolyline(p, coords) {
+    const kx = R * rad(1) * Math.cos(rad(p.lat)), ky = R * rad(1);   // metres per degree
+    let best = Infinity;
+    for (let i = 0; i < coords.length - 1; i++) {
+      const ax = (coords[i][0] - p.lng) * kx,     ay = (coords[i][1] - p.lat) * ky;
+      const bx = (coords[i + 1][0] - p.lng) * kx, by = (coords[i + 1][1] - p.lat) * ky;
+      const dx = bx - ax, dy = by - ay, len2 = dx * dx + dy * dy;
+      let t = len2 ? -(ax * dx + ay * dy) / len2 : 0;
+      t = Math.max(0, Math.min(1, t));
+      const d = Math.hypot(ax + t * dx, ay + t * dy);
+      if (d < best) best = d;
+    }
+    return best;
+  }
+
+  // Bounding box around a route plus the destination, padded by `padM` metres.
+  function paddedBox(coords, dest, padM) {
+    let s = dest.lat, n = dest.lat, w = dest.lng, e = dest.lng;
+    for (const [lng, lat] of coords) {
+      if (lat < s) s = lat; if (lat > n) n = lat;
+      if (lng < w) w = lng; if (lng > e) e = lng;
+    }
+    const dLat = padM / (R * rad(1)), dLng = dLat / Math.cos(rad((s + n) / 2));
+    return { s: s - dLat, w: w - dLng, n: n + dLat, e: e + dLng };
+  }
+
+  function walkEstimate(a, b) {
+    const metres = haversine(a, b) * CONFIG.walkDetour;
+    return { metres, minutes: metres / CONFIG.walkSpeed };
+  }
+
+  // ------------------------------ services ------------------------------
+  async function getJson(url, opts) {
+    const res = await fetch(url, opts);
+    if (!res.ok) throw new Error('Request failed (' + res.status + ') for ' + new URL(url).hostname);
+    return res.json();
+  }
+
+  // Accepts "41.88, -87.63" or a street address. Returns {lat, lng, label}.
+  async function geocode(text) {
+    const m = /^\s*(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)\s*$/.exec(text);
+    if (m) return { lat: +m[1], lng: +m[2], label: text.trim() };
+    const q = /chicago/i.test(text) ? text : text + ', Chicago, IL';
+    const url = CONFIG.geocodeUrl + '?format=jsonv2&limit=1&countrycodes=us&viewbox=' +
+      CONFIG.chicagoBox.join(',') + '&q=' + encodeURIComponent(q);
+    const hits = await getJson(url);
+    if (!hits.length) throw new Error('Could not find "' + text + '". Try a fuller address or pick it on the map.');
+    return { lat: +hits[0].lat, lng: +hits[0].lon, label: hits[0].display_name };
+  }
+
+  // Driving route. Returns {coords:[[lng,lat]...], metres, seconds, steps:[{text, metres}]}.
+  async function driveRoute(from, to) {
+    const url = CONFIG.routeUrl + '/' + from.lng + ',' + from.lat + ';' + to.lng + ',' + to.lat +
+      '?overview=full&geometries=geojson&steps=true';
+    const data = await getJson(url);
+    if (data.code !== 'Ok' || !data.routes.length) throw new Error('No driving route found between those points.');
+    const r = data.routes[0];
+    const steps = r.legs[0].steps.map(s => ({ text: stepText(s), metres: s.distance }));
+    return { coords: r.geometry.coordinates, metres: r.distance, seconds: r.duration, steps };
+  }
+
+  function stepText(s) {
+    const m = s.maneuver, road = s.name ? s.name : 'the road', mod = m.modifier || '';
+    switch (m.type) {
+      case 'depart':      return 'Head out on ' + road;
+      case 'arrive':      return 'Arrive at the parking spot';
+      case 'turn':        return (mod === 'uturn' ? 'Make a U-turn' : 'Turn ' + mod) + ' onto ' + road;
+      case 'new name':    return 'Continue onto ' + road;
+      case 'continue':    return 'Continue ' + mod + ' on ' + road;
+      case 'merge':       return 'Merge ' + mod + ' onto ' + road;
+      case 'on ramp':     return 'Take the ramp ' + mod + (s.name ? ' onto ' + s.name : '');
+      case 'off ramp':    return 'Take the exit ' + mod + (s.name ? ' toward ' + s.name : '');
+      case 'fork':        return 'Keep ' + mod + ' at the fork' + (s.name ? ' onto ' + s.name : '');
+      case 'end of road': return 'At the end of the road turn ' + mod + ' onto ' + road;
+      case 'roundabout':
+      case 'rotary':      return 'Enter the roundabout and exit onto ' + road;
+      default:            return (mod ? 'Go ' + mod : 'Continue') + ' on ' + road;
+    }
+  }
+
+  // Free parking from OpenStreetMap: amenity=parking tagged fee=no, not private.
+  async function osmParking(box) {
+    const bb = [box.s, box.w, box.n, box.e].map(v => v.toFixed(5)).join(',');
+    const query = '[out:json][timeout:25];nwr["amenity"="parking"]["fee"="no"](' + bb + ');out center tags;';
+    const data = await getJson(CONFIG.overpassUrl, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: 'data=' + encodeURIComponent(query)
+    });
+    const blocked = ['private', 'no', 'customers', 'permit', 'employees', 'residents', 'delivery'];
+    return data.elements.map(el => {
+      const t = el.tags || {}, lat = el.lat ?? el.center?.lat, lng = el.lon ?? el.center?.lon;
+      if (lat == null || blocked.includes(t.access)) return null;
+      const kind = { surface: 'Surface lot', street_side: 'Street-side parking', lane: 'On-street parking',
+                     'multi-storey': 'Parking garage', underground: 'Underground parking' }[t.parking] || 'Parking';
+      const notes = [];
+      if (t.capacity)  notes.push(t.capacity + ' spaces');
+      if (t.maxstay)   notes.push('max stay ' + t.maxstay);
+      if (t.opening_hours) notes.push('hours ' + t.opening_hours);
+      return { id: el.type + '/' + el.id, name: t.name || ('Free ' + kind.toLowerCase()), lat, lng,
+               note: notes.join(' - '), source: 'osm' };
+    }).filter(Boolean);
+  }
+
+  async function loadParking(source, box) {
+    if (source === 'sample') return SAMPLE_PARKING.map(p => ({ ...p, source: 'sample' }));
+    return osmParking(box);
+  }
+
+  // ------------------------------- planner -------------------------------
+  // from/to: {lat, lng}.  opts: {maxWalk (m), corridor (m), source: 'osm'|'sample'}
+  // Returns everything the UI needs; `best` is null when nothing is in walking range.
+  async function plan(from, to, opts) {
+    const o = Object.assign({ maxWalk: 400, corridor: 300, source: 'osm' }, opts);
+    const direct = await driveRoute(from, to);
+    const box = paddedBox(direct.coords, to, Math.max(o.maxWalk, o.corridor));
+    const spots = (await loadParking(o.source, box)).map(p => ({
+      ...p,
+      toDest:  haversine(p, to),
+      toRoute: distToPolyline(p, direct.coords),
+      walk:    walkEstimate(p, to)
+    }));
+    const alongRoute = spots.filter(p => p.toRoute <= o.corridor);
+    const nearDest   = spots.filter(p => p.toDest <= o.maxWalk).sort((a, b) => a.toDest - b.toDest);
+    const best = nearDest[0] || null;
+    const nearestAny = best ? null : spots.slice().sort((a, b) => a.toDest - b.toDest)[0] || null;
+    const parkRoute = best ? await driveRoute(from, best) : null;
+    return { from, to, direct, spots, alongRoute, nearDest, best, nearestAny, parkRoute };
+  }
+
+  // Route to a specific spot the user chose instead of the recommended one.
+  async function routeToSpot(from, spot) { return driveRoute(from, spot); }
+
+  function googleMapsLink(from, spot) {
+    return 'https://www.google.com/maps/dir/?api=1&travelmode=driving&origin=' +
+      from.lat + ',' + from.lng + '&destination=' + spot.lat + ',' + spot.lng;
+  }
+
+  return { CONFIG, SAMPLE_PARKING, haversine, distToPolyline, paddedBox, walkEstimate,
+           geocode, driveRoute, loadParking, plan, routeToSpot, googleMapsLink };
+})();
+if (typeof module !== 'undefined') module.exports = ParkNav;
+</script>
+
+<!-- ============================== UI / MAP ============================== -->
+<script>
+(() => {
+  const $ = id => document.getElementById(id);
+  const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const fmtDist = m => m < 160 ? Math.round(m * 3.28084 / 10) * 10 + ' ft' : (m / 1609.344).toFixed(m < 16093 ? 1 : 0) + ' mi';
+  const fmtMin  = min => min < 1 ? '1 min' : Math.round(min) + ' min';
+
+  if (typeof L === 'undefined') {
+    $('status').innerHTML = '<div class="msg err">The map library could not load. Open this file in a regular web browser with an internet connection.</div>';
+    return;
+  }
+
+  const map = L.map('map').setView([41.8781, -87.6298], 12);
+  L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
+    maxZoom: 19, attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'
+  }).addTo(map);
+
+  const layer = L.layerGroup().addTo(map);       // routes + parking, cleared on each search
+  const ends  = { A: null, B: null };            // chosen coordinates
+  const endMarkers = { A: null, B: null };
+  let picking = null, lastPlan = null;
+
+  const pin = (color, letter) => L.divIcon({ className: '', iconSize: [26, 26], iconAnchor: [13, 26],
+    html: '<div class="pin" style="background:' + color + '"><b>' + letter + '</b></div>' });
+
+  function setEnd(which, pt, label) {
+    ends[which] = { lat: pt.lat, lng: pt.lng };
+    if (label !== undefined) $('in' + which).value = label;
+    $('in' + which).dataset.coords = pt.lat + ',' + pt.lng;
+    $('in' + which).dataset.text = $('in' + which).value;
+    if (endMarkers[which]) endMarkers[which].remove();
+    endMarkers[which] = L.marker([pt.lat, pt.lng], { icon: pin(which === 'A' ? '#14213d' : '#b91c1c', which) }).addTo(map);
+  }
+
+  function setPicking(which) {
+    picking = picking === which ? null : which;
+    $('pickA').classList.toggle('active', picking === 'A');
+    $('pickB').classList.toggle('active', picking === 'B');
+    map.getContainer().style.cursor = picking ? 'crosshair' : '';
+  }
+  $('pickA').onclick = () => setPicking('A');
+  $('pickB').onclick = () => setPicking('B');
+  map.on('click', e => {
+    if (!picking) return;
+    setEnd(picking, e.latlng, e.latlng.lat.toFixed(5) + ', ' + e.latlng.lng.toFixed(5));
+    setPicking(picking);
+  });
+
+  $('locA').onclick = () => {
+    if (!navigator.geolocation) return say('err', 'This browser does not support location.');
+    say('info', 'Getting your location...');
+    navigator.geolocation.getCurrentPosition(
+      p => { setEnd('A', { lat: p.coords.latitude, lng: p.coords.longitude }, 'My location'); map.setView([p.coords.latitude, p.coords.longitude], 14); say(); },
+      () => say('err', 'Could not get your location. Type an address or pick it on the map instead.')
+    );
+  };
+
+  function say(kind, text) { $('status').innerHTML = kind ? '<div class="msg ' + kind + '">' + esc(text) + '</div>' : ''; }
+
+  // Use the stored coordinates unless the user has since typed something different.
+  async function resolveEnd(which) {
+    const el = $('in' + which), text = el.value.trim();
+    if (!text) throw new Error('Enter point ' + which + ' or pick it on the map.');
+    if (ends[which] && el.dataset.text === el.value) return ends[which];
+    const g = await ParkNav.geocode(text);
+    setEnd(which, g);
+    return ends[which];
+  }
+
+  $('go').onclick = async () => {
+    const btn = $('go');
+    btn.disabled = true; $('results').innerHTML = ''; layer.clearLayers();
+    try {
+      say('info', 'Locating addresses...');
+      const from = await resolveEnd('A');
+      const to   = await resolveEnd('B');
+      say('info', 'Finding the route and free parking...');
+      lastPlan = await ParkNav.plan(from, to, {
+        maxWalk: +$('maxWalk').value, corridor: +$('corridor').value, source: $('source').value
+      });
+      say();
+      render(lastPlan, lastPlan.best, lastPlan.parkRoute);
+    } catch (err) {
+      say('err', err.message || 'Something went wrong. Please try again.');
+    } finally { btn.disabled = false; }
+  };
+  ['inA', 'inB'].forEach(id => $(id).addEventListener('keydown', e => { if (e.key === 'Enter') $('go').click(); }));
+
+  function render(p, chosen, parkRoute) {
+    layer.clearLayers();
+    const ll = coords => coords.map(c => [c[1], c[0]]);
+    const isSample = $('source').value === 'sample';
+
+    // Direct A -> B route for reference
+    const directLine = L.polyline(ll(p.direct.coords), { color: '#9aa3b5', weight: 4, opacity: .8, dashArray: chosen ? '2 8' : null }).addTo(layer);
+
+    // All free parking along the route or near the destination
+    const shown = new Map();
+    [...p.alongRoute, ...p.nearDest].forEach(s => shown.set(s.id, s));
+    shown.forEach(s => {
+      const isChosen = chosen && s.id === chosen.id;
+      L.circleMarker([s.lat, s.lng], { radius: isChosen ? 11 : 7, color: '#fff', weight: 2, fillColor: '#1f8a4c', fillOpacity: isChosen ? 1 : .8 })
+        .bindPopup('<b>' + esc(s.name) + '</b><br>' + (s.note ? esc(s.note) + '<br>' : '') +
+                   fmtDist(s.walk.metres) + ' walk to B (about ' + fmtMin(s.walk.minutes) + ')' +
+                   '<br><a href="#" data-spot="' + esc(s.id) + '">Route me here</a>')
+        .addTo(layer);
+    });
+
+    let bounds = directLine.getBounds();
+    if (chosen && parkRoute) {
+      const driveLine = L.polyline(ll(parkRoute.coords), { color: '#2563eb', weight: 6, opacity: .9 }).addTo(layer);
+      L.polyline([[chosen.lat, chosen.lng], [p.to.lat, p.to.lng]], { color: '#1f8a4c', weight: 4, dashArray: '6 8' }).addTo(layer);
+      bounds = bounds.extend(driveLine.getBounds());
+    }
+    map.fitBounds(bounds.pad(0.12));
+
+    // ---- side panel ----
+    let html = '';
+    if (isSample) html += '<div class="msg warn">Showing placeholder sample data. These are not real free parking locations - swap in your own list in the SAMPLE_PARKING section of the script.</div>';
+
+    if (chosen && parkRoute) {
+      html += '<div class="card best"><h2>' + (chosen.id === (p.best && p.best.id) ? 'Recommended parking' : 'Selected parking') +
+        '<span class="tag' + (isSample ? ' sample">SAMPLE' : '">FREE') + '</span></h2>' +
+        '<div><b>' + esc(chosen.name) + '</b></div>' + (chosen.note ? '<div style="font-size:13px;color:var(--ink-soft)">' + esc(chosen.note) + '</div>' : '') +
+        '<div class="stats">' +
+          '<div class="stat"><b>' + fmtMin(parkRoute.seconds / 60) + '</b><span>drive, ' + fmtDist(parkRoute.metres) + '</span></div>' +
+          '<div class="stat"><b>' + fmtMin(chosen.walk.minutes) + '</b><span>walk to B, about ' + fmtDist(chosen.walk.metres) + '</span></div>' +
+        '</div>' +
+        '<a class="ext" target="_blank" rel="noopener" href="' + ParkNav.googleMapsLink(p.from, chosen) + '">Open turn-by-turn in Google Maps &rarr;</a>' +
+        '<details><summary>Driving directions (' + parkRoute.steps.length + ' steps)</summary><ol class="steps">' +
+          parkRoute.steps.map(s => '<li>' + esc(s.text) + (s.metres ? ' <small>' + fmtDist(s.metres) + '</small>' : '') + '</li>').join('') +
+        '</ol></details></div>';
+    } else {
+      html += '<div class="msg warn">No free parking found within ' + fmtDist(+$('maxWalk').value) + ' of point B.' +
+        (p.nearestAny ? ' The closest one found is ' + esc(p.nearestAny.name) + ', about a ' + fmtDist(p.nearestAny.walk.metres) + ' walk. Try a longer max walk.' : ' Try a longer max walk or a different data source.') +
+        '</div>';
+    }
+
+    const alts = p.nearDest.filter(s => !chosen || s.id !== chosen.id).slice(0, 5);
+    if (alts.length) {
+      html += '<div class="card"><h2>Other free parking near B</h2><ul class="alts">' +
+        alts.map(s => '<li data-spot="' + esc(s.id) + '"><span>' + esc(s.name) + '</span><small>' + fmtDist(s.walk.metres) + ' walk</small></li>').join('') +
+        '</ul></div>';
+    }
+
+    html += '<div class="card"><h2>Along the route</h2><div style="font-size:14px">' + p.alongRoute.length +
+      ' free parking location' + (p.alongRoute.length === 1 ? '' : 's') + ' within ' + fmtDist(+$('corridor').value) +
+      ' of the direct A to B drive (' + fmtDist(p.direct.metres) + ', ' + fmtMin(p.direct.seconds / 60) + '). Tap a green dot on the map for details.</div></div>';
+
+    if (!isSample) html += '<p class="sub" style="margin-top:14px">Parking data comes from OpenStreetMap volunteers and may be incomplete or out of date. Always check posted signs, including permit zone, street cleaning and winter ban signs.</p>';
+    $('results').innerHTML = html;
+  }
+
+  // "Route me here" from a popup link or the alternatives list
+  async function chooseSpot(id) {
+    if (!lastPlan) return;
+    const spot = lastPlan.spots.find(s => s.id === id);
+    if (!spot) return;
+    try {
+      say('info', 'Routing to ' + spot.name + '...');
+      const r = await ParkNav.routeToSpot(lastPlan.from, spot);
+      say(); map.closePopup();
+      render(lastPlan, spot, r);
+    } catch (err) { say('err', err.message); }
+  }
+  document.addEventListener('click', e => {
+    const el = e.target.closest('[data-spot]');
+    if (el) { e.preventDefault(); chooseSpot(el.dataset.spot); }
+  });
+})();
+</script>
+</body>
+</html>
